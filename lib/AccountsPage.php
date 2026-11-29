@@ -26,8 +26,18 @@ namespace Somethingwithproof\Cloud;
  * csrf-magic adds its token to each.
  */
 final class AccountsPage {
+	/**
+	 * Entry-point filename for Cloud Accounts actions and links.
+	 */
 	public const FILE = 'cloud_accounts.php';
 
+	/**
+	 * Build the Cloud Accounts page presenter.
+	 *
+	 * @param AccountRepository $accounts    cloud account repository
+	 * @param CredentialStore   $credentials encrypted credential store
+	 * @param DeviceRepository  $devices     scope device repository
+	 */
 	public function __construct(
 		private readonly AccountRepository $accounts,
 		private readonly CredentialStore $credentials,
@@ -35,6 +45,11 @@ final class AccountsPage {
 	) {
 	}
 
+	/**
+	 * Render the Cloud Accounts table with verification and delete actions.
+	 *
+	 * @return void
+	 */
 	public function renderList(): void {
 		html_start_box(__('Cloud Accounts', 'cloud'), '100%', '', '3', 'center', self::FILE . '?action=edit');
 
@@ -109,6 +124,7 @@ final class AccountsPage {
 			$provider->value
 		);
 		$this->text('name', __('Name', 'cloud'), $value('name', $account->name ?? ''), 100);
+		$this->renderPollerSelect($account, $input);
 
 		foreach ($provider->scopeFields() as $field => $rule) {
 			$this->text(
@@ -177,7 +193,6 @@ final class AccountsPage {
 		html_end_box();
 
 		print '<input type="hidden" name="action" value="save">'
-			. '<input type="hidden" name="poller_id" value="' . Account::MAIN_POLLER . '">'
 			. '<input type="hidden" name="id" value="' . ($account->id ?? 0) . '">'
 			. '<input type="submit" class="ui-button" value="' . html_escape(__('Save', 'cloud')) . '">'
 			. '</form>';
@@ -206,6 +221,12 @@ final class AccountsPage {
 		html_end_box();
 	}
 
+	/**
+	 * Summarize the account's credential storage state without revealing secrets.
+	 *
+	 * @param Account $account target cloud account
+	 * @return string translated credential status label
+	 */
 	private function credentialSummary(Account $account): string {
 		return match ($account->credentialSource) {
 			CredentialSource::Vault    => $this->credentials->hasVaultCredential($account->id)
@@ -230,6 +251,14 @@ final class AccountsPage {
 		return $this->actionForm($account->id, 'create_device', __('Create Cacti Device', 'cloud'));
 	}
 
+	/**
+	 * Build an inline POST form button for a single account action.
+	 *
+	 * @param int    $id     account ID
+	 * @param string $action POST action identifier
+	 * @param string $label  escaped button label
+	 * @return string HTML form markup
+	 */
 	private function actionForm(int $id, string $action, string $label): string {
 		return '<form method="post" action="' . html_escape(self::FILE) . '" style="display:inline">'
 			. '<input type="hidden" name="action" value="' . html_escape($action) . '">'
@@ -238,6 +267,15 @@ final class AccountsPage {
 			. '</form>';
 	}
 
+	/**
+	 * Print a labeled text input table row.
+	 *
+	 * @param string $name   input field name and id
+	 * @param string $label  visible field label
+	 * @param string $value  current field value
+	 * @param int    $length maximum input character length
+	 * @return void
+	 */
 	private function text(string $name, string $label, string $value, int $length): void {
 		print '<tr><td><label for="' . html_escape($name) . '">' . html_escape($label) . '</label></td>'
 			. '<td><input type="text" id="' . html_escape($name) . '" name="' . html_escape($name) . '" value="'
@@ -245,14 +283,60 @@ final class AccountsPage {
 	}
 
 	/**
-	 * @param array<string, string> $options
+	 * Render an enabled-poller selector that preserves the current poller when
+	 * enabled and requires an explicit replacement when the current poller is
+	 * disabled or unavailable.
+	 *
+	 * @param ?Account             $account existing account, or null when creating
+	 * @param array<string, mixed> $input   rejected form input values, if any
+	 * @return void
+	 */
+	private function renderPollerSelect(?Account $account, array $input): void {
+		$pollers    = $this->accounts->enabledPollers();
+		$rawCurrent = array_key_exists('poller_id', $input)
+			? Row::string($input, 'poller_id')
+			: (string) ($account->pollerId ?? Account::MAIN_POLLER);
+		$currentId  = ctype_digit($rawCurrent) ? (int) $rawCurrent : 0;
+
+		if ($pollers === null) {
+			$this->select(
+				'poller_id',
+				'Poller',
+				['' => 'Unable to load enabled pollers; retry later'],
+				''
+			);
+
+			return;
+		}
+
+		$options  = [];
+		$selected = '';
+
+		if ($currentId > 0 && isset($pollers[$currentId])) {
+			$selected = (string) $currentId;
+		} else {
+			$options[''] = $account !== null && !isset($pollers[$account->pollerId])
+				? sprintf('Select an enabled poller (current poller %d is disabled)', $account->pollerId)
+				: 'Select an enabled poller';
+		}
+
+		foreach ($pollers as $id => $name) {
+			$options[(string) $id] = sprintf('%s (#%d)', $name, $id);
+		}
+
+		$this->select('poller_id', 'Poller', $options, $selected);
+	}
+
+	/**
+	 * @param array<int|string, string> $options
 	 */
 	private function select(string $name, string $label, array $options, string $current): void {
 		print '<tr><td><label for="' . html_escape($name) . '">' . html_escape($label) . '</label></td><td><select id="'
 			. html_escape($name) . '" name="' . html_escape($name) . '">';
 
 		foreach ($options as $value => $text) {
-			print '<option value="' . html_escape($value) . '"' . ($value === $current ? ' selected' : '') . '>'
+			$val = (string) $value;
+			print '<option value="' . html_escape($val) . '"' . ($val === $current ? ' selected' : '') . '>'
 				. html_escape($text) . '</option>';
 		}
 

@@ -21,6 +21,7 @@ Each account takes its credential from exactly one source:
 - Stored secrets are never sent back to the browser, logged, or included in exceptions, health output, or configuration exports.
 - Short-lived tokens obtained from a credential (OAuth access tokens, AWS session credentials) are cached in memory for one collector run, or in the vault when the provider limits how often they can be issued.
 - The vault design, file checks, and redaction rules follow plugin_cloudflare's and are reviewed again for this plugin before phase 1 ships.
+- **Remote data collectors.** Raw vault key material is never stored in the database or transmitted over replication. A remote collector that polls `vault`-backed accounts must be provisioned out-of-band with a copy of the exact same 32-byte vault key file as the main poller (do not generate an independent random key on remote pollers that share vault rows). Each collector records its non-secret `VaultKey::id()` HMAC fingerprint in its local `settings` table (`poller_replicate_cloud_vault_key_id`, excluded from Cacti's main-to-remote settings sync) and reports it in `remote_agent` health output. During `replicate_out`, the main poller replicates `plugin_cloud_secret` rows only when the target remote poller's advertised fingerprint matches every replicated secret's `key_id`; otherwise secret replication is skipped with a warning so undecryptable ciphertext is never pushed. Remote pollers that must not hold the main vault key should use `file` or `instance` credentials local to that collector.
 
 ## Consequences
 
