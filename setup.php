@@ -821,7 +821,14 @@ function cloud_replication(): \Somethingwithproof\Cloud\Replication {
 		cloud_accounts(),
 		new \Somethingwithproof\Cloud\HealthRepository(false),
 		new \Somethingwithproof\Cloud\ResourceRepository(false, $clock),
-		$clock
+		$clock,
+		function (): ?string {
+			try {
+				return \Somethingwithproof\Cloud\VaultKey::fromFile(cloud_settings()->vaultKeyFile)->id();
+			} catch (\Somethingwithproof\Cloud\CredentialError $error) {
+				return null;
+			}
+		}
 	);
 }
 
@@ -867,6 +874,12 @@ function cloud_replicate_out($data) {
 		include_once($config['library_path'] . '/poller.php');
 	}
 
+	$remoteVaultKeyId = isset($data['remote_vault_key_id']) && is_string($data['remote_vault_key_id'])
+		? $data['remote_vault_key_id']
+		: ($rcnnId instanceof \PDO
+			? (new \Somethingwithproof\Cloud\ReplicationRepository($rcnnId))->recordedVaultKeyId()
+			: null);
+
 	cloud_replication()->replicateOut(
 		$pollerId,
 		function (array $rows, string $table, int $targetPoller) use ($rcnnId): void {
@@ -874,7 +887,9 @@ function cloud_replicate_out($data) {
 				// @phpstan-ignore argument.type
 				replicate_out_table($rcnnId, $rows, $table, $targetPoller);
 			}
-		}
+		},
+		true,
+		$remoteVaultKeyId
 	);
 
 	return $data;

@@ -26,6 +26,7 @@ namespace Somethingwithproof\Cloud;
 enum VerifyStatus: string {
 	case Never       = 'never';
 	case Ok          = 'ok';
+	case Partial     = 'partial';
 	case Invalid     = 'invalid';
 	case Permission  = 'permission';
 	case Unreachable = 'unreachable';
@@ -59,6 +60,7 @@ enum VerifyStatus: string {
 		return match ($this) {
 			self::Never       => __('Not verified yet.', 'cloud'),
 			self::Ok          => __('The credential works and has the permissions this account needs.', 'cloud'),
+			self::Partial     => 'The credential works for resource discovery, but metrics access could not be tested because no resource was available in the configured regions.',
 			self::Invalid     => __('The provider rejected the credential. It may be wrong, expired, or revoked.', 'cloud'),
 			self::Permission  => __('The credential works but lacks a permission this account needs.', 'cloud'),
 			self::Unreachable => __(

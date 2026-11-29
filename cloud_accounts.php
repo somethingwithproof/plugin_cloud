@@ -82,14 +82,19 @@ switch ($cloud_action) {
 			$cloud_input['provider'] = $cloud_existing->provider->value;
 		}
 
-		$cloud_pollers = $cloud_accounts->enabledPollerIds();
-		$cloud_parsed  = \Somethingwithproof\Cloud\AccountInput::parse(
+		$cloud_pollers      = $cloud_accounts->enabledPollerIds();
+		$cloud_poller_error = $cloud_pollers === null;
+		$cloud_parsed       = \Somethingwithproof\Cloud\AccountInput::parse(
 			$cloud_input,
 			$cloud_id,
 			\Somethingwithproof\Cloud\Provider::released(),
-			$cloud_pollers !== array() ? $cloud_pollers : null
+			$cloud_pollers !== null ? $cloud_pollers : array()
 		);
 		$cloud_errors = $cloud_parsed->errors;
+
+		if ($cloud_poller_error) {
+			$cloud_errors['poller_id'] = 'Poller: unable to load enabled pollers; retry after checking database connectivity.';
+		}
 
 		if ($cloud_parsed->account !== null && $cloud_accounts->nameTaken($cloud_parsed->account->name, $cloud_id)) {
 			$cloud_errors['name'] = __('Name: another account already uses this name.', 'cloud');

@@ -85,27 +85,45 @@ final class AccountRepository {
 	}
 
 	/**
-	 * Enabled Cacti poller IDs.
+	 * Enabled Cacti pollers keyed by poller ID => display name, or null when the lookup failed.
 	 *
-	 * @return list<int>
+	 * @return array<int, string>|null
 	 */
-	public function enabledPollerIds(): array {
-		$ids = [];
-
-		foreach (Row::rows(db_fetch_assoc_prepared(
-			"SELECT id FROM poller WHERE disabled = '' ORDER BY id",
+	public function enabledPollers(): ?array {
+		$rows = db_fetch_assoc_prepared(
+			"SELECT id, name FROM poller WHERE disabled = '' ORDER BY id",
 			[],
 			true,
 			$this->connection
-		)) as $row) {
+		);
+
+		if (!is_array($rows)) {
+			return null;
+		}
+
+		$pollers = [];
+
+		foreach (Row::rows($rows) as $row) {
 			$id = Row::int($row, 'id', 0, 1);
 
 			if ($id > 0) {
-				$ids[] = $id;
+				$name         = Row::string($row, 'name');
+				$pollers[$id] = $name !== '' ? $name : 'Poller ' . $id;
 			}
 		}
 
-		return $ids;
+		return $pollers;
+	}
+
+	/**
+	 * Enabled Cacti poller IDs, or null when the lookup failed.
+	 *
+	 * @return list<int>|null
+	 */
+	public function enabledPollerIds(): ?array {
+		$pollers = $this->enabledPollers();
+
+		return $pollers === null ? null : array_keys($pollers);
 	}
 
 	/**

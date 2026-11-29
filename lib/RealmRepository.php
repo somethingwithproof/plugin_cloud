@@ -75,12 +75,15 @@ final class RealmRepository {
 
 		foreach (array_values(array_unique($realmIds)) as $realmId) {
 			$found = (int) db_fetch_cell_prepared(
-				"SELECT realm_id FROM user_auth_realm WHERE user_id = ? AND realm_id = ?
+				"SELECT uar.realm_id FROM user_auth_realm AS uar
+				INNER JOIN user_auth AS ua ON ua.id = uar.user_id
+				WHERE ua.enabled = 'on' AND uar.user_id = ? AND uar.realm_id = ?
 				UNION
 				SELECT uagr.realm_id FROM user_auth_group_realm AS uagr
 				INNER JOIN user_auth_group AS uag ON uag.id = uagr.group_id
 				INNER JOIN user_auth_group_members AS uagm ON uag.id = uagm.group_id
-				WHERE uag.enabled = 'on' AND uagr.realm_id = ? AND uagm.user_id = ?",
+				INNER JOIN user_auth AS ua ON ua.id = uagm.user_id
+				WHERE ua.enabled = 'on' AND uag.enabled = 'on' AND uagr.realm_id = ? AND uagm.user_id = ?",
 				[$userId, $realmId, $realmId, $userId],
 				'',
 				true,

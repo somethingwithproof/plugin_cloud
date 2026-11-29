@@ -97,11 +97,28 @@ it('accepts remote pollers when allowed and rejects pollers outside the allowlis
 	$remote = AccountInput::parse(cloud_account_input(['poller_id' => '2']), 0, Provider::released(), [1, 2]);
 	$denied = AccountInput::parse(cloud_account_input(['poller_id' => '3']), 0, Provider::released(), [1, 2]);
 	$main   = AccountInput::parse(cloud_account_input(['poller_id' => '2']), 0, Provider::released(), [Account::MAIN_POLLER]);
+	$empty  = AccountInput::parse(cloud_account_input(['poller_id' => '99']), 0, Provider::released(), []);
 
 	expect($remote->errors)->toBe([])
 		->and($remote->account?->pollerId)->toBe(2)
 		->and($denied->errors)->toHaveKey('poller_id')
-		->and($main->errors)->toHaveKey('poller_id');
+		->and($main->errors)->toHaveKey('poller_id')
+		->and($empty->errors)->toHaveKey('poller_id');
+
+	$repo = new \Somethingwithproof\Cloud\AccountRepository(false, new \Somethingwithproof\Cloud\FixedClock(1));
+	$GLOBALS['__cloud_db_rows'] = ['FROM poller WHERE disabled' => false];
+	expect($repo->enabledPollerIds())->toBeNull()
+		->and($repo->enabledPollers())->toBeNull();
+
+	$GLOBALS['__cloud_db_rows'] = ['FROM poller WHERE disabled' => []];
+	expect($repo->enabledPollerIds())->toBe([])
+		->and($repo->enabledPollers())->toBe([]);
+
+	$GLOBALS['__cloud_db_rows'] = ['FROM poller WHERE disabled' => [['id' => 1, 'name' => 'Main'], ['id' => 3, 'name' => 'Remote']]];
+	expect($repo->enabledPollerIds())->toBe([1, 3])
+		->and($repo->enabledPollers())->toBe([1 => 'Main', 3 => 'Remote']);
+
+	$GLOBALS['__cloud_db_rows'] = [];
 });
 
 it('validates every provider scope field against its strict pattern', function (

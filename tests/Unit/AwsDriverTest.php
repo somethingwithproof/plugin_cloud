@@ -349,3 +349,66 @@ it('estimates CloudWatch GetMetricData monthly cost and integrates with RequestB
 	expect(count($fit))->toBe(115)
 		->and(count($left))->toBe(885);
 });
+
+it('reports per-query CloudWatch Forbidden and InternalError statuses while retaining sibling data across NextToken pages', function () {
+	$account = cloud_aws_account();
+	$page    = 0;
+
+	[$driver, $http] = cloud_aws_driver($account, static function (HttpRequest $req) use (&$page): HttpResponse {
+		$page++;
+
+		if ($page === 1) {
+			return new HttpResponse(200, [], '<GetMetricDataResponse><GetMetricDataResult>'
+				. '<MetricDataResults>'
+				. '<member><Id>m1</Id><StatusCode>InternalError</StatusCode></member>'
+				. '<member><Id>m2</Id><StatusCode>Forbidden</StatusCode></member>'
+				. '<member><Id>m3</Id><StatusCode>PartialData</StatusCode>'
+				. '<Timestamps><member>2024-11-13T23:50:00Z</member></Timestamps>'
+				. '<Values><member>35.0</member></Values></member>'
+				. '</MetricDataResults>'
+				. '<NextToken>page-2</NextToken>'
+				. '</GetMetricDataResult></GetMetricDataResponse>');
+		}
+
+		return new HttpResponse(200, [], '<GetMetricDataResponse><GetMetricDataResult>'
+			. '<MetricDataResults>'
+			. '<member><Id>m3</Id><StatusCode>Complete</StatusCode>'
+			. '<Timestamps><member>2024-11-13T23:55:00Z</member></Timestamps>'
+			. '<Values><member>42.5</member></Values></member>'
+			. '</MetricDataResults>'
+			. '</GetMetricDataResult></GetMetricDataResponse>');
+	});
+
+	$requests = [
+		new MetricRequest(1, AwsDriver::TYPE_EC2, 'us-east-1/i-0123456789abcdef1', 'ec2_cpu_pct'),
+		new MetricRequest(2, AwsDriver::TYPE_EC2, 'us-east-1/i-0123456789abcdef2', 'ec2_cpu_pct'),
+		new MetricRequest(3, AwsDriver::TYPE_EC2, 'us-east-1/i-0123456789abcdef3', 'ec2_cpu_pct'),
+	];
+
+	$result = $driver->collect($account, cloud_aws_cred(), $requests);
+
+	expect($result->requests)->toBe(2)
+		->and($result->error)->toBe(ErrorClass::Permission)
+		->and($result->observations)->toHaveCount(1)
+		->and($result->observations[0]->resourceId)->toBe(3)
+		->and($result->observations[0]->value)->toBe(42.5)
+		->and($http->sent[1]->body ?? '')->toContain('NextToken=page-2');
+
+	// InternalError alone classifies as Transient while keeping valid sibling data.
+	[$transientDriver] = cloud_aws_driver($account, static fn (): HttpResponse => new HttpResponse(
+		200,
+		[],
+		'<GetMetricDataResponse><GetMetricDataResult><MetricDataResults>'
+			. '<member><Id>m1</Id><StatusCode>InternalError</StatusCode></member>'
+			. '<member><Id>m2</Id><StatusCode>Complete</StatusCode>'
+			. '<Timestamps><member>2024-11-13T23:55:00Z</member></Timestamps>'
+			. '<Values><member>19.0</member></Values></member>'
+			. '</MetricDataResults></GetMetricDataResult></GetMetricDataResponse>'
+	));
+
+	$transientResult = $transientDriver->collect($account, cloud_aws_cred(), [$requests[0], $requests[1]]);
+
+	expect($transientResult->error)->toBe(ErrorClass::Transient)
+		->and($transientResult->observations)->toHaveCount(1)
+		->and($transientResult->observations[0]->value)->toBe(19.0);
+});

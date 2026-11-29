@@ -496,8 +496,10 @@ final class AwsDriver implements ProviderDriver {
 							$id         = trim((string) ($member->Id ?? ''));
 							$statusCode = trim((string) ($member->StatusCode ?? ''));
 
-							if ($statusCode === 'InternalError' || $statusCode === 'Forbidden') {
-								$error ??= $statusCode === 'Forbidden' ? ErrorClass::Permission : ErrorClass::Transient;
+							if ($statusCode === 'Forbidden') {
+								$error = ErrorClass::Permission;
+							} elseif ($statusCode === 'InternalError') {
+								$error ??= ErrorClass::Transient;
 							}
 
 							if ($id === '' || !isset($queryMap[$id])) {

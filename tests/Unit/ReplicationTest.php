@@ -68,10 +68,32 @@ it('replicates only poller-scoped metadata and poller-owned encrypted secrets, n
 	});
 	expect($main)->toBe([])->and($pushed)->toBe([]);
 
-	// Remote poller (id=2) replicates poller-scoped tables only.
-	$counts = $replication->replicateOut(2, static function (array $rows, string $table, int $poller) use (&$pushed): void {
+	// Remote poller (id=2) replicates secrets only when its advertised vault key ID matches.
+	$mismatchCounts = $replication->replicateOut(2, static function (array $rows, string $table, int $poller) use (&$pushed): void {
+		$pushed[$table] = [$poller, $rows];
+	}, true, 'different-key-id');
+
+	expect($mismatchCounts)->toBe([
+		'plugin_cloud_account' => 1,
+		'plugin_cloud_device'  => 1,
+		'plugin_cloud_series'  => 1,
+	])
+		->and($pushed)->not->toHaveKey('plugin_cloud_secret')
+		->and($GLOBALS['__cloud_log'])->not->toBeEmpty();
+
+	// Unverified remote poller (null vault key ID) also skips encrypted secrets.
+	$pushed = [];
+	$unverifiedCounts = $replication->replicateOut(2, static function (array $rows, string $table, int $poller) use (&$pushed): void {
 		$pushed[$table] = [$poller, $rows];
 	});
+	expect($unverifiedCounts)->not->toHaveKey('plugin_cloud_secret')
+		->and($pushed)->not->toHaveKey('plugin_cloud_secret');
+
+	// Matching remote vault key ID replicates poller-scoped tables including encrypted secrets.
+	$pushed = [];
+	$counts = $replication->replicateOut(2, static function (array $rows, string $table, int $poller) use (&$pushed): void {
+		$pushed[$table] = [$poller, $rows];
+	}, true, 'k1');
 
 	expect($counts)->toBe([
 		'plugin_cloud_account' => 1,
@@ -86,6 +108,39 @@ it('replicates only poller-scoped metadata and poller-owned encrypted secrets, n
 			'plugin_cloud_secret',
 		])
 		->and($pushed['plugin_cloud_account'][0])->toBe(2);
+
+	// Empty secret list still replicates to clear stale remote vault rows.
+	$GLOBALS['__cloud_db_rows']['FROM plugin_cloud_secret s'] = [];
+	$pushed = [];
+	$cleared = $replication->replicateOut(2, static function (array $rows, string $table, int $poller) use (&$pushed): void {
+		$pushed[$table] = [$poller, $rows];
+	});
+	expect($cleared['plugin_cloud_secret'] ?? null)->toBe(0)
+		->and($pushed['plugin_cloud_secret'][1] ?? null)->toBe([]);
+});
+
+it('records and exposes the non-secret local vault key fingerprint without leaking key material', function () {
+	$clock       = new FixedClock(1731542400);
+	$replication = new Replication(
+		new ReplicationRepository(false),
+		new AccountRepository(false, $clock),
+		new HealthRepository(false),
+		new ResourceRepository(false, $clock),
+		$clock,
+		static fn (): string => '0123456789abcdef'
+	);
+
+	expect($replication->recordLocalVaultKeyId())->toBe('0123456789abcdef')
+		->and($replication->remoteHealth(2)['vault_key_id'])->toBe('0123456789abcdef')
+		->and($GLOBALS['__cloud_db_exec'][0]['params'] ?? null)->toBe([
+			ReplicationRepository::VAULT_KEY_ID_SETTING,
+			'0123456789abcdef',
+		]);
+
+	$GLOBALS['__cloud_db_rows'] = [
+		'FROM settings WHERE name = ?' => [['value' => '0123456789abcdef']],
+	];
+	expect((new ReplicationRepository(false))->recordedVaultKeyId())->toBe('0123456789abcdef');
 });
 
 it('exposes read-only health summary through remoteHealth and cloud_remote_agent with zero secrets', function () {

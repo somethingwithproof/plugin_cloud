@@ -124,6 +124,7 @@ final class AccountsPage {
 			$provider->value
 		);
 		$this->text('name', __('Name', 'cloud'), $value('name', $account->name ?? ''), 100);
+		$this->renderPollerSelect($account, $input);
 
 		foreach ($provider->scopeFields() as $field => $rule) {
 			$this->text(
@@ -192,7 +193,6 @@ final class AccountsPage {
 		html_end_box();
 
 		print '<input type="hidden" name="action" value="save">'
-			. '<input type="hidden" name="poller_id" value="' . (int) $value('poller_id', (string) ($account->pollerId ?? Account::MAIN_POLLER)) . '">'
 			. '<input type="hidden" name="id" value="' . ($account->id ?? 0) . '">'
 			. '<input type="submit" class="ui-button" value="' . html_escape(__('Save', 'cloud')) . '">'
 			. '</form>';
@@ -283,14 +283,60 @@ final class AccountsPage {
 	}
 
 	/**
-	 * @param array<string, string> $options
+	 * Render an enabled-poller selector that preserves the current poller when
+	 * enabled and requires an explicit replacement when the current poller is
+	 * disabled or unavailable.
+	 *
+	 * @param ?Account             $account existing account, or null when creating
+	 * @param array<string, mixed> $input   rejected form input values, if any
+	 * @return void
+	 */
+	private function renderPollerSelect(?Account $account, array $input): void {
+		$pollers    = $this->accounts->enabledPollers();
+		$rawCurrent = array_key_exists('poller_id', $input)
+			? Row::string($input, 'poller_id')
+			: (string) ($account->pollerId ?? Account::MAIN_POLLER);
+		$currentId  = ctype_digit($rawCurrent) ? (int) $rawCurrent : 0;
+
+		if ($pollers === null) {
+			$this->select(
+				'poller_id',
+				'Poller',
+				['' => 'Unable to load enabled pollers; retry later'],
+				''
+			);
+
+			return;
+		}
+
+		$options  = [];
+		$selected = '';
+
+		if ($currentId > 0 && isset($pollers[$currentId])) {
+			$selected = (string) $currentId;
+		} else {
+			$options[''] = $account !== null && !isset($pollers[$account->pollerId])
+				? sprintf('Select an enabled poller (current poller %d is disabled)', $account->pollerId)
+				: 'Select an enabled poller';
+		}
+
+		foreach ($pollers as $id => $name) {
+			$options[(string) $id] = sprintf('%s (#%d)', $name, $id);
+		}
+
+		$this->select('poller_id', 'Poller', $options, $selected);
+	}
+
+	/**
+	 * @param array<int|string, string> $options
 	 */
 	private function select(string $name, string $label, array $options, string $current): void {
 		print '<tr><td><label for="' . html_escape($name) . '">' . html_escape($label) . '</label></td><td><select id="'
 			. html_escape($name) . '" name="' . html_escape($name) . '">';
 
 		foreach ($options as $value => $text) {
-			print '<option value="' . html_escape($value) . '"' . ($value === $current ? ' selected' : '') . '>'
+			$val = (string) $value;
+			print '<option value="' . html_escape($val) . '"' . ($val === $current ? ' selected' : '') . '>'
 				. html_escape($text) . '</option>';
 		}
 

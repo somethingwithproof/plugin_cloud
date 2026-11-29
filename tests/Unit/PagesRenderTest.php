@@ -96,6 +96,10 @@ it('renders AccountsPage list, edit, and delete confirmation without leaking sec
 		],
 		'FROM plugin_cloud_secret WHERE account_id = ?' => [['c' => 1]],
 		'SELECT d.host_id FROM plugin_cloud_device'     => [['host_id' => 77]],
+		'FROM poller WHERE disabled'                    => [
+			['id' => 1, 'name' => 'Main Poller'],
+			['id' => 2, 'name' => 'Remote Poller'],
+		],
 	];
 
 	ob_start();
@@ -116,14 +120,55 @@ it('renders AccountsPage list, edit, and delete confirmation without leaking sec
 	expect($createHtml)->toContain('New Cloud Account')
 		->and($createHtml)->toContain('Name error')
 		->and($createHtml)->toContain('scope_account_id')
-		->and($createHtml)->toContain('scope_regions');
+		->and($createHtml)->toContain('scope_regions')
+		->and($createHtml)->toContain('<select id="poller_id" name="poller_id">')
+		->and($createHtml)->not->toContain('<input type="hidden" name="poller_id"');
 
 	// Existing account edit form and delete confirmation.
 	$existing = Account::fromRow($GLOBALS['__cloud_db_rows']['FROM plugin_cloud_account ORDER BY name'][0]);
 	ob_start();
 	$page->renderEdit($existing);
 	$editHtml = (string) ob_get_clean();
-	expect($editHtml)->toContain('A credential is stored. Leave blank to keep it.');
+	expect($editHtml)->toContain('A credential is stored. Leave blank to keep it.')
+		->and($editHtml)->toContain('<option value="1" selected>Main Poller (#1)</option>');
+
+	// Account on enabled remote poller preserves poller 2 as selected.
+	$onRemotePoller = Account::fromRow([
+		'id'                => 8,
+		'provider'          => 'digitalocean',
+		'name'              => 'Remote Account',
+		'poller_id'         => 2,
+		'credential_source' => 'vault',
+		'admin_state'       => 'enabled',
+	]);
+	ob_start();
+	$page->renderEdit($onRemotePoller);
+	$remotePollerHtml = (string) ob_get_clean();
+	expect($remotePollerHtml)->toContain('<option value="2" selected>Remote Poller (#2)</option>');
+
+	// Account assigned to a disabled poller requires an explicit enabled replacement.
+	$onDisabledPoller = Account::fromRow([
+		'id'                => 9,
+		'provider'          => 'digitalocean',
+		'name'              => 'Moved Off Poller',
+		'poller_id'         => 5,
+		'credential_source' => 'vault',
+		'admin_state'       => 'enabled',
+	]);
+	ob_start();
+	$page->renderEdit($onDisabledPoller);
+	$disabledPollerHtml = (string) ob_get_clean();
+	expect($disabledPollerHtml)->toContain('<option value="" selected>Select an enabled poller (current poller 5 is disabled)</option>')
+		->and($disabledPollerHtml)->toContain('<option value="1">Main Poller (#1)</option>')
+		->and($disabledPollerHtml)->toContain('<option value="2">Remote Poller (#2)</option>')
+		->and($disabledPollerHtml)->not->toContain('value="5"');
+
+	// Poller lookup failure surfaces explicitly in the selector.
+	$GLOBALS['__cloud_db_rows']['FROM poller WHERE disabled'] = false;
+	ob_start();
+	$page->renderEdit($existing);
+	$lookupErrHtml = (string) ob_get_clean();
+	expect($lookupErrHtml)->toContain('Unable to load enabled pollers; retry later');
 
 	ob_start();
 	$page->renderDeleteConfirm($existing);

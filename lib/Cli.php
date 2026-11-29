@@ -181,18 +181,28 @@ final class Cli {
 		$result = $this->casc->apply($content, $confirm, 0, $format);
 
 		if (!$result['applied']) {
-			$partial = ($result['created'] + $result['updated'] + $result['deleted']) > 0
-				? sprintf(
-					"Partial progress before failure (created=%d, updated=%d, deleted=%d)\n",
+			$completed = $result['created'] + $result['updated'] + $result['deleted'];
+
+			if ($completed > 0) {
+				$summary = sprintf(
+					"Apply failed after partial writes (created=%d, updated=%d, deleted=%d).\n",
 					$result['created'],
 					$result['updated'],
 					$result['deleted']
-				)
-				: '';
+				);
+
+				return [
+					'exitCode' => 1,
+					'stdout'   => $summary,
+					'stderr'   => $summary
+						. "- " . implode("\n- ", $result['errors']) . "\n"
+						. "Generate a new plan before retrying.\n",
+				];
+			}
 
 			return [
 				'exitCode' => 1,
-				'stdout'   => $partial,
+				'stdout'   => '',
 				'stderr'   => "Apply refused:\n- " . implode("\n- ", $result['errors']) . "\n",
 			];
 		}

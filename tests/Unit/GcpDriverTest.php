@@ -220,7 +220,14 @@ it('discovers GCE instances, collects Cloud Monitoring time series, and supports
 	});
 
 	expect($metaDriver->verify($metaAccount, new Secret('')))->toBe(VerifyStatus::Ok)
-		->and($metaHttp->sent[0]->headers['Metadata-Flavor'] ?? null)->toBe('Google');
+		->and($metaHttp->sent[0]->headers['Metadata-Flavor'] ?? null)->toBe('Google')
+		->and($metaHttp->sent[2]->url)->toContain('view=FULL')
+		->and(rawurldecode($metaHttp->sent[2]->url))->toContain('resource.labels.project_id="my-cacti-prod-1"');
+
+	// Verify collect() sent view=FULL and project+instance server-side filter.
+	expect($http->sent[2]->url)->toContain('view=FULL')
+		->and(rawurldecode($http->sent[2]->url))->toContain('resource.labels.project_id="my-cacti-prod-1"')
+		->and(rawurldecode($http->sent[2]->url))->toContain('resource.labels.instance_id="1234567890123456789"');
 
 	// Estimate check.
 	$estimate = $driver->estimate([
@@ -232,4 +239,90 @@ it('discovers GCE instances, collects Cloud Monitoring time series, and supports
 	expect($estimate->requestsPerCollection)->toBe(2)
 		->and($estimate->requestsPerMonth)->toBe(2 * 8640)
 		->and($estimate->monthlyCost)->toBeGreaterThan(0.0);
+});
+
+it('chunks GCP Monitoring instance filters server-side and reports executionErrors and unreachable partial failures', function () {
+	$account = cloud_gcp_account(['credential_source' => 'instance']);
+	$filters = [];
+
+	[$driver] = cloud_gcp_driver($account, static function (HttpRequest $req) use (&$filters): HttpResponse {
+		if ($req->url === GcpAuth::METADATA_URL) {
+			return new HttpResponse(200, [], (string) json_encode(['access_token' => 'ya29.meta', 'expires_in' => 1800]));
+		}
+
+		parse_str((string) parse_url($req->url, PHP_URL_QUERY), $q);
+		$filters[] = (string) ($q['filter'] ?? '');
+
+		return new HttpResponse(200, [], (string) json_encode([
+			'timeSeries' => [
+				[
+					'resource' => ['labels' => ['instance_id' => '1001']],
+					'points'   => [
+						[
+							'interval' => ['endTime' => '2024-11-13T23:55:00Z'],
+							'value'    => ['doubleValue' => 0.25],
+						],
+					],
+				],
+			],
+		]));
+	});
+
+	$requests = [];
+
+	for ($i = 1; $i <= 55; $i++) {
+		$requests[] = new MetricRequest($i, GcpDriver::TYPE_INSTANCE, (string) (1000 + $i), 'gce_cpu_pct');
+	}
+
+	$chunked = $driver->collect($account, new Secret(''), $requests);
+
+	expect($chunked->requests)->toBe(2)
+		->and($chunked->error)->toBeNull()
+		->and($filters)->toHaveCount(2)
+		->and($filters[0])->toContain('resource.labels.project_id="my-cacti-prod-1"')
+		->and($filters[0])->toContain('resource.labels.instance_id = one_of(')
+		->and($filters[1])->toContain('"1055"')
+		->and($driver->estimate($requests, 300)->requestsPerCollection)->toBe(2);
+
+	// HTTP 200 with valid points AND nonempty unreachable retains valid points and reports Transient error.
+	[$unreachableDriver] = cloud_gcp_driver($account, static function (HttpRequest $req): HttpResponse {
+		if ($req->url === GcpAuth::METADATA_URL) {
+			return new HttpResponse(200, [], (string) json_encode(['access_token' => 'ya29.meta', 'expires_in' => 1800]));
+		}
+
+		return new HttpResponse(200, [], (string) json_encode([
+			'timeSeries'  => [
+				[
+					'resource' => ['labels' => ['instance_id' => '1001']],
+					'points'   => [
+						[
+							'interval' => ['endTime' => '2024-11-13T23:55:00Z'],
+							'value'    => ['doubleValue' => 0.5],
+						],
+					],
+				],
+			],
+			'unreachable' => ['projects/other-scoped-project'],
+		]));
+	});
+
+	$partial = $unreachableDriver->collect($account, new Secret(''), [$requests[0]]);
+	expect($partial->observations)->toHaveCount(1)
+		->and($partial->observations[0]->value)->toBe(50.0)
+		->and($partial->error)->toBe(\Somethingwithproof\Cloud\ErrorClass::Transient);
+
+	// HTTP 200 with empty timeSeries AND executionErrors code 7 is distinguished from a clean empty response.
+	[$execErrDriver] = cloud_gcp_driver($account, static function (HttpRequest $req): HttpResponse {
+		if ($req->url === GcpAuth::METADATA_URL) {
+			return new HttpResponse(200, [], (string) json_encode(['access_token' => 'ya29.meta', 'expires_in' => 1800]));
+		}
+
+		return new HttpResponse(200, [], (string) json_encode([
+			'executionErrors' => [['code' => 7, 'message' => 'denied']],
+		]));
+	});
+
+	$execErr = $execErrDriver->collect($account, new Secret(''), [$requests[0]]);
+	expect($execErr->observations)->toBe([])
+		->and($execErr->error)->toBe(\Somethingwithproof\Cloud\ErrorClass::Permission);
 });

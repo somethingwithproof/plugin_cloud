@@ -80,6 +80,8 @@ if (!(new \Somethingwithproof\Cloud\Schema(false))->isCurrent()) {
 
 $cloud_budget = cloud_settings()->collectorBudget;
 
+cloud_replication()->recordLocalVaultKeyId();
+
 if (!register_process_start('cloud', 'collector', $cloud_poller, $cloud_budget + 120)) {
 	cacti_log(
 		'NOTE: A cloud collector is already running on poller ' . $cloud_poller,

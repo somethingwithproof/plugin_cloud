@@ -53,7 +53,12 @@ final class GcpDriver implements ProviderDriver {
 	/**
 	 * Upper bound on paginated requests per discovery or collection call.
 	 */
-	private const MAX_PAGES      = 200;
+	private const MAX_PAGES            = 200;
+
+	/**
+	 * Maximum resource IDs included in one Cloud Monitoring server-side filter clause.
+	 */
+	private const MAX_FILTER_RESOURCES = 50;
 
 	/**
 	 * Maximum bounded Retry-After wait duration in seconds.
@@ -245,9 +250,10 @@ final class GcpDriver implements ProviderDriver {
 				self::MONITORING_HOST,
 				'/v3/projects/' . $project . '/timeSeries',
 				[
-					'filter'             => 'metric.type="compute.googleapis.com/instance/cpu/utilization"',
+					'filter'             => 'metric.type="compute.googleapis.com/instance/cpu/utilization" AND resource.labels.project_id="' . $project . '"',
 					'interval.startTime' => gmdate('Y-m-d\TH:i:s\Z', $now - 600),
 					'interval.endTime'   => gmdate('Y-m-d\TH:i:s\Z', $now),
+					'view'               => 'FULL',
 					'pageSize'           => '1',
 				],
 				$token
@@ -383,123 +389,132 @@ final class GcpDriver implements ProviderDriver {
 		foreach ($byMetric as $metricName => $wantedByResource) {
 			[, $metricType, $aligner, $reducer, $convert, $resourceLabel] = self::METRICS[$metricName];
 			/** @var array<string, array{int, float}> $latest */
-			$latest    = [];
-			$pageToken = null;
-			$stopped   = false;
-			$baseQuery = [
-				'filter'                       => 'metric.type="' . $metricType . '"',
-				'interval.startTime'           => $startIso,
-				'interval.endTime'             => $endIso,
-				'aggregation.alignmentPeriod'  => $alignStr,
-				'aggregation.perSeriesAligner' => $aligner,
-			];
+			$latest  = [];
+			$stopped = false;
 
-			if ($reducer !== null) {
-				$baseQuery['aggregation.crossSeriesReducer'] = $reducer;
-				$baseQuery['aggregation.groupByFields']      = 'resource.label.' . $resourceLabel;
-			}
+			foreach (array_chunk(array_keys($wantedByResource), self::MAX_FILTER_RESOURCES) as $resourceChunk) {
+				$pageToken = null;
+				$baseQuery = [
+					'filter'                       => self::buildMonitoringFilter($metricType, $project, $resourceLabel, $resourceChunk),
+					'interval.startTime'           => $startIso,
+					'interval.endTime'             => $endIso,
+					'aggregation.alignmentPeriod'  => $alignStr,
+					'aggregation.perSeriesAligner' => $aligner,
+				];
 
-			$baseQuery['view']     = 'FULL';
-			$baseQuery['pageSize'] = '500';
+				if ($reducer !== null) {
+					$baseQuery['aggregation.crossSeriesReducer'] = $reducer;
+					$baseQuery['aggregation.groupByFields']      = 'resource.label.' . $resourceLabel;
+				}
 
-			for ($page = 1; $page <= self::MAX_PAGES; $page++) {
-				$query = $pageToken === null ? $baseQuery : $baseQuery + ['pageToken' => $pageToken];
+				$baseQuery['view']     = 'FULL';
+				$baseQuery['pageSize'] = '500';
 
-				try {
-					$sent++;
-					$body = $this->getJson(
-						self::MONITORING_HOST,
-						'/v3/projects/' . $project . '/timeSeries',
-						$query,
-						$token
-					);
-				} catch (DriverError $e) {
-					$stops      = in_array($e->errorClass, [ErrorClass::Auth, ErrorClass::Permission, ErrorClass::Throttled], true);
-					$error      = $stops || $error === null ? $e->errorClass : $error;
-					$retryAfter = $e->retryAfter;
-					$stopped    = $stops;
+				for ($page = 1; $page <= self::MAX_PAGES; $page++) {
+					$query = $pageToken === null ? $baseQuery : $baseQuery + ['pageToken' => $pageToken];
 
+					try {
+						$sent++;
+						$body = $this->getJson(
+							self::MONITORING_HOST,
+							'/v3/projects/' . $project . '/timeSeries',
+							$query,
+							$token
+						);
+					} catch (DriverError $e) {
+						$stops      = in_array($e->errorClass, [ErrorClass::Auth, ErrorClass::Permission, ErrorClass::Throttled], true);
+						$error      = $stops || $error === null ? $e->errorClass : $error;
+						$retryAfter = $e->retryAfter;
+						$stopped    = $stops;
+
+						break;
+					}
+
+					$partialError = self::classifyPartialFailure($body);
+
+					if ($partialError !== null) {
+						$error = self::mergeError($error, $partialError);
+					}
+
+					$seriesList = is_array($body['timeSeries'] ?? null) ? $body['timeSeries'] : [];
+
+					foreach ($seriesList as $series) {
+						if (!is_array($series)) {
+							continue;
+						}
+
+						$labels     = is_array($series['resource'] ?? null) && is_array($series['resource']['labels'] ?? null)
+							? $series['resource']['labels']
+							: [];
+						$rawLabelId = is_string($labels[$resourceLabel] ?? null) ? trim($labels[$resourceLabel]) : '';
+						$matchedId  = '';
+
+						if ($rawLabelId !== '' && isset($wantedByResource[$rawLabelId])) {
+							$matchedId = $rawLabelId;
+						} elseif ($resourceLabel === 'database_id' && str_contains($rawLabelId, ':')) {
+							$shortDb = substr($rawLabelId, (int) strpos($rawLabelId, ':') + 1);
+
+							if (isset($wantedByResource[$shortDb])) {
+								$matchedId = $shortDb;
+							}
+						}
+
+						if ($matchedId === '') {
+							continue;
+						}
+
+						$points = is_array($series['points'] ?? null) ? $series['points'] : [];
+
+						foreach ($points as $point) {
+							if (!is_array($point)) {
+								continue;
+							}
+
+							$interval = is_array($point['interval'] ?? null) ? $point['interval'] : [];
+							$endStr   = is_string($interval['endTime'] ?? null) ? $interval['endTime'] : '';
+
+							if ($endStr === '') {
+								continue;
+							}
+
+							if (!array_key_exists($endStr, $tsCache)) {
+								$tsCache[$endStr] = strtotime($endStr);
+							}
+
+							$ts       = $tsCache[$endStr];
+							$valBlock = is_array($point['value'] ?? null) ? $point['value'] : [];
+							$rawVal   = $valBlock['doubleValue']
+								?? ($valBlock['int64Value']
+								?? (is_array($valBlock['distributionValue'] ?? null) ? ($valBlock['distributionValue']['mean'] ?? null) : null));
+
+							if ($ts === false || !is_numeric($rawVal)) {
+								continue;
+							}
+
+							$num = (float) $rawVal;
+
+							if (!is_finite($num)) {
+								continue;
+							}
+
+							if (!isset($latest[$matchedId]) || $ts > $latest[$matchedId][0]) {
+								$latest[$matchedId] = [$ts, $num];
+							}
+						}
+					}
+
+					$next = is_string($body['nextPageToken'] ?? null) ? trim($body['nextPageToken']) : '';
+
+					if ($next === '') {
+						break;
+					}
+
+					$pageToken = $next;
+				}
+
+				if ($stopped) {
 					break;
 				}
-
-				if (is_array($body['executionErrors'] ?? null) && $body['executionErrors'] !== []) {
-					$error ??= ErrorClass::Transient;
-				}
-
-				$seriesList = is_array($body['timeSeries'] ?? null) ? $body['timeSeries'] : [];
-
-				foreach ($seriesList as $series) {
-					if (!is_array($series)) {
-						continue;
-					}
-
-					$labels     = is_array($series['resource'] ?? null) && is_array($series['resource']['labels'] ?? null)
-						? $series['resource']['labels']
-						: [];
-					$rawLabelId = is_string($labels[$resourceLabel] ?? null) ? trim($labels[$resourceLabel]) : '';
-					$matchedId  = '';
-
-					if ($rawLabelId !== '' && isset($wantedByResource[$rawLabelId])) {
-						$matchedId = $rawLabelId;
-					} elseif ($resourceLabel === 'database_id' && str_contains($rawLabelId, ':')) {
-						$shortDb = substr($rawLabelId, (int) strpos($rawLabelId, ':') + 1);
-
-						if (isset($wantedByResource[$shortDb])) {
-							$matchedId = $shortDb;
-						}
-					}
-
-					if ($matchedId === '') {
-						continue;
-					}
-
-					$points = is_array($series['points'] ?? null) ? $series['points'] : [];
-
-					foreach ($points as $point) {
-						if (!is_array($point)) {
-							continue;
-						}
-
-						$interval = is_array($point['interval'] ?? null) ? $point['interval'] : [];
-						$endStr   = is_string($interval['endTime'] ?? null) ? $interval['endTime'] : '';
-
-						if ($endStr === '') {
-							continue;
-						}
-
-						if (!array_key_exists($endStr, $tsCache)) {
-							$tsCache[$endStr] = strtotime($endStr);
-						}
-
-						$ts       = $tsCache[$endStr];
-						$valBlock = is_array($point['value'] ?? null) ? $point['value'] : [];
-						$rawVal   = $valBlock['doubleValue']
-							?? ($valBlock['int64Value']
-							?? (is_array($valBlock['distributionValue'] ?? null) ? ($valBlock['distributionValue']['mean'] ?? null) : null));
-
-						if ($ts === false || !is_numeric($rawVal)) {
-							continue;
-						}
-
-						$num = (float) $rawVal;
-
-						if (!is_finite($num)) {
-							continue;
-						}
-
-						if (!isset($latest[$matchedId]) || $ts > $latest[$matchedId][0]) {
-							$latest[$matchedId] = [$ts, $num];
-						}
-					}
-				}
-
-				$next = is_string($body['nextPageToken'] ?? null) ? trim($body['nextPageToken']) : '';
-
-				if ($next === '') {
-					break;
-				}
-
-				$pageToken = $next;
 			}
 
 			$fetchedAt = $this->clock->now();
@@ -535,18 +550,116 @@ final class GcpDriver implements ProviderDriver {
 			return new UsageEstimate(0, 0, 0.0, self::PRICE_SOURCE, self::PRICE_CHECKED);
 		}
 
-		$metricTypes = [];
+		/** @var array<string, array<string, true>> $byMetric */
+		$byMetric = [];
 
 		foreach ($requests as $request) {
-			$metricTypes[$request->metric] = true;
+			$byMetric[$request->metric][$request->providerId] = true;
 		}
 
-		$perCollection = count($metricTypes);
-		$collections   = self::MONTH / max(1, $intervalSeconds);
-		$perMonth      = (int) ceil($perCollection * $collections);
-		$monthlyCost   = round($seriesCount * $collections * self::PRICE_PER_TS, 4);
+		$perCollection = 0;
+
+		foreach ($byMetric as $resources) {
+			$perCollection += (int) ceil(count($resources) / self::MAX_FILTER_RESOURCES);
+		}
+
+		$collections = self::MONTH / max(1, $intervalSeconds);
+		$perMonth    = (int) ceil($perCollection * $collections);
+		$monthlyCost = round($seriesCount * $collections * self::PRICE_PER_TS, 4);
 
 		return new UsageEstimate($perCollection, $perMonth, $monthlyCost, self::PRICE_SOURCE, self::PRICE_CHECKED);
+	}
+
+	/**
+	 * Build a Cloud Monitoring filter restricted to the metric type, project, and
+	 * requested resource label identifiers so unrelated series are excluded server-side.
+	 *
+	 * @param string       $metricType    Cloud Monitoring metric.type string
+	 * @param string       $project       validated GCP project ID
+	 * @param string       $resourceLabel monitored resource label name (e.g. instance_id)
+	 * @param list<string> $resourceIds   validated resource identifiers for this chunk
+	 * @return string Cloud Monitoring filter expression
+	 */
+	private static function buildMonitoringFilter(
+		string $metricType,
+		string $project,
+		string $resourceLabel,
+		array $resourceIds,
+	): string {
+		$selectorValues = [];
+
+		foreach ($resourceIds as $id) {
+			if ($resourceLabel === 'database_id' && !str_contains($id, ':')) {
+				$selectorValues[] = $project . ':' . $id;
+			} else {
+				$selectorValues[] = $id;
+			}
+		}
+
+		$selectorValues = array_values(array_unique($selectorValues));
+		$base           = 'metric.type="' . $metricType . '" AND resource.labels.project_id="' . $project . '"';
+
+		if (count($selectorValues) === 1) {
+			return $base . ' AND resource.labels.' . $resourceLabel . '="' . $selectorValues[0] . '"';
+		}
+
+		$quoted = array_map(static fn (string $v): string => '"' . $v . '"', $selectorValues);
+
+		return $base . ' AND resource.labels.' . $resourceLabel . ' = one_of(' . implode(', ', $quoted) . ')';
+	}
+
+	/**
+	 * Inspect Cloud Monitoring ListTimeSeriesResponse executionErrors and unreachable
+	 * fields so partial failures on HTTP 200 are reported alongside valid points.
+	 *
+	 * @param array<array-key, mixed> $body decoded ListTimeSeriesResponse JSON object
+	 * @return ErrorClass|null partial failure classification, or null when complete
+	 */
+	private static function classifyPartialFailure(array $body): ?ErrorClass {
+		$partial = null;
+
+		if (is_array($body['executionErrors'] ?? null) && $body['executionErrors'] !== []) {
+			foreach ($body['executionErrors'] as $entry) {
+				$code  = is_array($entry) && is_numeric($entry['code'] ?? null) ? (int) $entry['code'] : 0;
+				$class = match ($code) {
+					16      => ErrorClass::Auth,
+					7       => ErrorClass::Permission,
+					8       => ErrorClass::Throttled,
+					default => ErrorClass::Transient,
+				};
+				$partial = self::mergeError($partial, $class);
+			}
+		}
+
+		if (is_array($body['unreachable'] ?? null) && $body['unreachable'] !== []) {
+			$partial = self::mergeError($partial, ErrorClass::Transient);
+		}
+
+		return $partial;
+	}
+
+	/**
+	 * Retain the highest-priority error classification across partial or chunk failures.
+	 *
+	 * @param ErrorClass|null $current   currently recorded error class
+	 * @param ErrorClass      $candidate newly observed error class
+	 * @return ErrorClass
+	 */
+	private static function mergeError(?ErrorClass $current, ErrorClass $candidate): ErrorClass {
+		if ($current === null) {
+			return $candidate;
+		}
+
+		$priority = [
+			ErrorClass::Auth->value       => 5,
+			ErrorClass::Permission->value => 4,
+			ErrorClass::Throttled->value  => 3,
+			ErrorClass::Transient->value  => 2,
+			ErrorClass::Malformed->value  => 1,
+			ErrorClass::Config->value     => 0,
+		];
+
+		return ($priority[$candidate->value] ?? 0) > ($priority[$current->value] ?? 0) ? $candidate : $current;
 	}
 
 	/**

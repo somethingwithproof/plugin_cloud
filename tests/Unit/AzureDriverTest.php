@@ -239,7 +239,9 @@ it('batches Azure Monitor metrics:getBatch up to 50 resources, handles 429/529 t
 		return new HttpResponse(200, [], (string) json_encode(['value' => []]));
 	});
 
-	expect($miDriver->verify($miAccount, new Secret('')))->toBe(VerifyStatus::Ok)
+	// With no VM available in configured regions, verify() distinguishes untested metrics access from full Ok.
+	expect($miDriver->verify($miAccount, new Secret('')))->toBe(VerifyStatus::Partial)
+		->and(VerifyStatus::Partial->message())->not->toBe(VerifyStatus::Ok->message())
 		->and($miHttp->sent[0]->headers['Metadata'] ?? null)->toBe('true');
 
 	// Estimate check for 55 VMs across 1 aggregation = 2 batch calls per collection.
@@ -247,4 +249,49 @@ it('batches Azure Monitor metrics:getBatch up to 50 resources, handles 429/529 t
 	expect($estimate->requestsPerCollection)->toBe(2)
 		->and($estimate->requestsPerMonth)->toBe(2 * 8640)
 		->and($estimate->monthlyCost)->toBeGreaterThan(0.0);
+});
+
+it('verifies Azure Monitor metrics:getBatch access when a VM is available and reports permission failures', function () {
+	$account = cloud_az_account();
+	$vmId    = '/subscriptions/' . CLOUD_AZ_SUB . '/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/vm-probe';
+
+	[$okDriver, $okHttp] = cloud_az_driver($account, static function (HttpRequest $req) use ($vmId): HttpResponse {
+		if (str_contains($req->url, 'login.microsoftonline.com')) {
+			return new HttpResponse(200, [], (string) json_encode(['access_token' => 'tok', 'expires_in' => 3600]));
+		}
+
+		if (str_contains($req->url, '/providers/Microsoft.Compute/virtualMachines')) {
+			return new HttpResponse(200, [], (string) json_encode([
+				'value' => [
+					['id' => $vmId, 'location' => 'eastus'],
+				],
+			]));
+		}
+
+		return new HttpResponse(200, [], (string) json_encode(['values' => []]));
+	});
+
+	expect($okDriver->verify($account, cloud_az_cred()))->toBe(VerifyStatus::Ok)
+		->and($okHttp->sent)->toHaveCount(4)
+		->and($okHttp->sent[3]->url)->toContain('eastus.metrics.monitor.azure.com')
+		->and($okHttp->sent[3]->url)->toContain('/metrics:getBatch');
+
+	// Principal can list VMs via ARM but lacks Monitoring Reader on Azure Monitor.
+	[$deniedDriver] = cloud_az_driver($account, static function (HttpRequest $req) use ($vmId): HttpResponse {
+		if (str_contains($req->url, 'login.microsoftonline.com')) {
+			return new HttpResponse(200, [], (string) json_encode(['access_token' => 'tok', 'expires_in' => 3600]));
+		}
+
+		if (str_contains($req->url, '/providers/Microsoft.Compute/virtualMachines')) {
+			return new HttpResponse(200, [], (string) json_encode([
+				'value' => [
+					['id' => $vmId, 'location' => 'eastus'],
+				],
+			]));
+		}
+
+		return new HttpResponse(403, [], '{"error":{"code":"AuthorizationFailed"}}');
+	});
+
+	expect($deniedDriver->verify($account, cloud_az_cred()))->toBe(VerifyStatus::Permission);
 });

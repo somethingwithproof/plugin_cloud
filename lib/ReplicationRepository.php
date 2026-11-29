@@ -29,11 +29,52 @@ namespace Somethingwithproof\Cloud;
  */
 final class ReplicationRepository {
 	/**
+	 * Local per-poller Cacti settings key advertising the non-secret VaultKey::id()
+	 * fingerprint. Uses Cacti's poller_replicate% prefix so main-to-remote settings
+	 * replication never overwrites a remote collector's own value.
+	 */
+	public const VAULT_KEY_ID_SETTING = 'poller_replicate_cloud_vault_key_id';
+
+	/**
 	 * Construct a replication repository bound to a Cacti database connection.
 	 *
 	 * @param \PDO|false $connection Cacti PDO handle or false for the default connection
 	 */
 	public function __construct(private readonly \PDO|false $connection) {
+	}
+
+	/**
+	 * Read the non-secret vault key fingerprint advertised in this database's settings table.
+	 *
+	 * @return string|null 16-hex-char VaultKey::id() fingerprint, or null when unset
+	 */
+	public function recordedVaultKeyId(): ?string {
+		$value = db_fetch_cell_prepared(
+			'SELECT value FROM settings WHERE name = ?',
+			[self::VAULT_KEY_ID_SETTING],
+			'',
+			true,
+			$this->connection
+		);
+
+		$trimmed = is_scalar($value) ? trim((string) $value) : '';
+
+		return $trimmed !== '' ? $trimmed : null;
+	}
+
+	/**
+	 * Record this poller's non-secret vault key fingerprint in its local settings table.
+	 *
+	 * @param string $keyId non-secret VaultKey::id() fingerprint (or empty when unavailable)
+	 * @return void
+	 */
+	public function recordVaultKeyId(string $keyId): void {
+		db_execute_prepared(
+			'REPLACE INTO settings (name, value) VALUES (?, ?)',
+			[self::VAULT_KEY_ID_SETTING, trim($keyId)],
+			true,
+			$this->connection
+		);
 	}
 
 	/**

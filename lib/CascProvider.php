@@ -294,9 +294,17 @@ final class CascProvider {
 	private function validateItems(array $items): array {
 		$errors   = [];
 		$accounts = [];
+		/** @var array<string, string> $seen normalized name key => first seen spelling */
 		$seen     = [];
 		$pollers  = $this->accounts->enabledPollerIds();
-		$allowed  = $pollers !== [] ? $pollers : null;
+
+		if ($pollers === null) {
+			return [
+				'valid'    => false,
+				'errors'   => ['Unable to load enabled pollers from Cacti; retry after checking database connectivity.'],
+				'accounts' => [],
+			];
+		}
 
 		foreach ($items as $idx => $item) {
 			$label = 'accounts[' . $idx . ']';
@@ -310,13 +318,15 @@ final class CascProvider {
 			$name = is_string($item['name'] ?? null) ? trim($item['name']) : '';
 
 			if ($name !== '') {
-				if (isset($seen[$name])) {
-					$errors[] = $label . ': duplicate account name "' . $name . '"';
+				$nameKey = self::nameKey($name);
+
+				if (isset($seen[$nameKey])) {
+					$errors[] = $label . ': duplicate account name "' . $name . '" (collides with "' . $seen[$nameKey] . '")';
 
 					continue;
 				}
 
-				$seen[$name] = true;
+				$seen[$nameKey] = $name;
 			}
 
 			$source = is_string($item['credential_source'] ?? null) ? trim($item['credential_source']) : '';
@@ -326,7 +336,9 @@ final class CascProvider {
 				$errors[] = $label . ': credential_ref for vault accounts must use vault:account:<name>';
 			}
 
-			$enabledVal = self::parseEnabled($item['enabled'] ?? true);
+			$enabledVal = array_key_exists('enabled', $item)
+				? self::parseEnabled($item['enabled'])
+				: true;
 
 			if ($enabledVal === null) {
 				$errors[] = $label . ' (enabled): must be a boolean (true or false)';
@@ -359,7 +371,7 @@ final class CascProvider {
 				$input['scope_' . (string) $sKey] = is_scalar($sVal) ? (string) $sVal : '';
 			}
 
-			$result = AccountInput::parse($input, 0, Provider::released(), $allowed);
+			$result = AccountInput::parse($input, 0, Provider::released(), $pollers);
 
 			if ($result->errors !== [] || $result->account === null) {
 				foreach ($result->errors as $field => $msg) {
@@ -407,62 +419,114 @@ final class CascProvider {
 	 * }
 	 */
 	private function planValidated(array $validated): array {
+		$snapshot = $this->planSnapshot($validated);
+
+		return [
+			'valid'     => $snapshot['valid'],
+			'errors'    => $snapshot['errors'],
+			'plan_hash' => $snapshot['plan_hash'],
+			'actions'   => $snapshot['actions'],
+		];
+	}
+
+	/**
+	 * Build a single-read plan snapshot binding every update and delete step to
+	 * its reviewed account ID and prior row state.
+	 *
+	 * @param array{valid: bool, errors: list<string>, accounts: list<Account>} $validated
+	 * @return array{
+	 *     valid: bool,
+	 *     errors: list<string>,
+	 *     plan_hash: string,
+	 *     actions: list<array{action: string, name: string, provider: string, changes: list<string>}>,
+	 *     steps: list<array{action: string, key: string, name: string, before: ?Account, after: ?Account}>
+	 * }
+	 */
+	private function planSnapshot(array $validated): array {
 		if (!$validated['valid']) {
 			return [
 				'valid'     => false,
 				'errors'    => $validated['errors'],
 				'plan_hash' => '',
 				'actions'   => [],
+				'steps'     => [],
 			];
 		}
 
-		$existingByName = [];
+		/** @var array<string, Account> $existingByKey */
+		$existingByKey = [];
 
 		foreach ($this->accounts->all() as $existing) {
-			$existingByName[$existing->name] = $existing;
+			$existingByKey[self::nameKey($existing->name)] = $existing;
 		}
 
-		$desiredByName = [];
+		/** @var array<string, Account> $desiredByKey */
+		$desiredByKey = [];
 
 		foreach ($validated['accounts'] as $desired) {
-			$desiredByName[$desired->name] = $desired;
+			$key = self::nameKey($desired->name);
+
+			if (isset($desiredByKey[$key])) {
+				return [
+					'valid'     => false,
+					'errors'    => ['duplicate account name "' . $desired->name . '" (collides with "' . $desiredByKey[$key]->name . '")'],
+					'plan_hash' => '',
+					'actions'   => [],
+					'steps'     => [],
+				];
+			}
+
+			$desiredByKey[$key] = $desired;
 		}
 
-		$allNames = array_values(array_unique(array_merge(array_keys($existingByName), array_keys($desiredByName))));
-		sort($allNames, SORT_STRING);
+		$allKeys = array_values(array_unique(array_merge(array_keys($existingByKey), array_keys($desiredByKey))));
+		usort(
+			$allKeys,
+			static function (string $a, string $b) use ($existingByKey, $desiredByKey): int {
+				$nameA = mb_strtolower(($desiredByKey[$a] ?? $existingByKey[$a])->name, 'UTF-8');
+				$nameB = mb_strtolower(($desiredByKey[$b] ?? $existingByKey[$b])->name, 'UTF-8');
+				$cmp   = strcmp($nameA, $nameB);
+
+				return $cmp !== 0 ? $cmp : strcmp($a, $b);
+			}
+		);
 
 		$actions   = [];
 		$canonical = [];
+		$steps     = [];
 
-		foreach ($allNames as $name) {
-			$before = $existingByName[$name] ?? null;
-			$after  = $desiredByName[$name] ?? null;
+		foreach ($allKeys as $key) {
+			$before = $existingByKey[$key] ?? null;
+			$after  = $desiredByKey[$key] ?? null;
 
 			if ($before === null && $after !== null) {
 				$changes   = array_keys($after->toRow());
 				sort($changes, SORT_STRING);
 				$actions[] = [
 					'action'   => 'create',
-					'name'     => $name,
+					'name'     => $after->name,
 					'provider' => $after->provider->value,
 					'changes'  => $changes,
 				];
-				$canonical[] = ['action' => 'create', 'name' => $name, 'row' => $after->toRow()];
+				$canonical[] = ['action' => 'create', 'name' => $after->name, 'row' => $after->toRow()];
+				$steps[]     = ['action' => 'create', 'key' => $key, 'name' => $after->name, 'before' => null, 'after' => $after];
 			} elseif ($before !== null && $after === null) {
 				$actions[] = [
 					'action'   => 'delete',
-					'name'     => $name,
+					'name'     => $before->name,
 					'provider' => $before->provider->value,
 					'changes'  => [],
 				];
-				$canonical[] = ['action' => 'delete', 'name' => $name, 'id' => $before->id];
+				$canonical[] = ['action' => 'delete', 'name' => $before->name, 'id' => $before->id, 'before' => $before->toRow()];
+				$steps[]     = ['action' => 'delete', 'key' => $key, 'name' => $before->name, 'before' => $before, 'after' => null];
 			} elseif ($before !== null && $after !== null) {
 				if ($before->provider !== $after->provider) {
 					return [
 						'valid'     => false,
-						'errors'    => ['account "' . $name . '": cannot change provider from ' . $before->provider->value . ' to ' . $after->provider->value],
+						'errors'    => ['account "' . $after->name . '": cannot change provider from ' . $before->provider->value . ' to ' . $after->provider->value],
 						'plan_hash' => '',
 						'actions'   => [],
+						'steps'     => [],
 					];
 				}
 
@@ -472,11 +536,19 @@ final class CascProvider {
 					sort($changed, SORT_STRING);
 					$actions[] = [
 						'action'   => 'update',
-						'name'     => $name,
+						'name'     => $after->name,
 						'provider' => $after->provider->value,
 						'changes'  => $changed,
 					];
-					$canonical[] = ['action' => 'update', 'name' => $name, 'id' => $before->id, 'row' => $after->toRow()];
+					$canonical[] = [
+						'action'  => 'update',
+						'name'    => $after->name,
+						'id'      => $before->id,
+						'before'  => $before->toRow(),
+						'row'     => $after->toRow(),
+						'changes' => $changed,
+					];
+					$steps[] = ['action' => 'update', 'key' => $key, 'name' => $after->name, 'before' => $before, 'after' => $after];
 				}
 			}
 		}
@@ -492,6 +564,7 @@ final class CascProvider {
 			'errors'    => [],
 			'plan_hash' => $planHash,
 			'actions'   => $actions,
+			'steps'     => $steps,
 		];
 	}
 
@@ -514,20 +587,20 @@ final class CascProvider {
 	 * @return array{applied: bool, plan_hash: string, created: int, updated: int, deleted: int, errors: list<string>}
 	 */
 	private function applyValidated(array $validated, string $confirmHash, int $userId): array {
-		$plan = $this->planValidated($validated);
+		$snapshot = $this->planSnapshot($validated);
 
-		if (!$plan['valid']) {
+		if (!$snapshot['valid']) {
 			return [
 				'applied'   => false,
 				'plan_hash' => '',
 				'created'   => 0,
 				'updated'   => 0,
 				'deleted'   => 0,
-				'errors'    => $plan['errors'],
+				'errors'    => $snapshot['errors'],
 			];
 		}
 
-		$expected = $plan['plan_hash'];
+		$expected = $snapshot['plan_hash'];
 
 		if ($confirmHash === '' || !hash_equals($expected, trim($confirmHash))) {
 			return [
@@ -540,66 +613,86 @@ final class CascProvider {
 			];
 		}
 
-		$existingByName = [];
-
-		foreach ($this->accounts->all() as $existing) {
-			$existingByName[$existing->name] = $existing;
-		}
-
-		$desiredByName = [];
-
-		foreach ($validated['accounts'] as $desired) {
-			$desiredByName[$desired->name] = $desired;
-		}
-
 		$created = 0;
 		$updated = 0;
 		$deleted = 0;
 		$errors  = [];
 
-		foreach ($plan['actions'] as $step) {
-			$name = $step['name'];
+		foreach ($snapshot['steps'] as $step) {
+			$name   = $step['name'];
+			$before = $step['before'];
+			$after  = $step['after'];
 
-			if ($step['action'] === 'create' && isset($desiredByName[$name])) {
-				if ($this->accounts->save($desiredByName[$name], $userId) > 0) {
+			if ($step['action'] === 'create' && $after !== null) {
+				if ($this->accounts->save($after, $userId) > 0) {
 					$created++;
 				} else {
 					$errors[] = 'Failed to create account "' . $name . '"';
 				}
-			} elseif ($step['action'] === 'update' && isset($existingByName[$name], $desiredByName[$name])) {
-				$target = $desiredByName[$name];
+			} elseif ($step['action'] === 'update' && $before !== null && $after !== null) {
+				$live = $this->accounts->find($before->id);
+
+				if ($live === null || $live->id !== $before->id || self::nameKey($live->name) !== $step['key']) {
+					$errors[] = 'Planned account "' . $name . '" (id ' . $before->id . ') changed or no longer exists; generate a new plan';
+
+					continue;
+				}
+
 				$merged = new Account(
-					id: $existingByName[$name]->id,
-					provider: $target->provider,
-					name: $target->name,
-					pollerId: $target->pollerId,
-					scope: $target->scope,
-					credentialSource: $target->credentialSource,
-					credentialFile: $target->credentialFile,
-					collectInterval: $target->collectInterval,
-					discoverInterval: $target->discoverInterval,
-					requestShare: $target->requestShare,
-					monthlyCeiling: $target->monthlyCeiling,
-					adminState: $target->adminState,
-					verifyStatus: $existingByName[$name]->verifyStatus,
-					verifiedAt: $existingByName[$name]->verifiedAt,
+					id: $before->id,
+					provider: $after->provider,
+					name: $after->name,
+					pollerId: $after->pollerId,
+					scope: $after->scope,
+					credentialSource: $after->credentialSource,
+					credentialFile: $after->credentialFile,
+					collectInterval: $after->collectInterval,
+					discoverInterval: $after->discoverInterval,
+					requestShare: $after->requestShare,
+					monthlyCeiling: $after->monthlyCeiling,
+					adminState: $after->adminState,
+					verifyStatus: $live->verifyStatus,
+					verifiedAt: $live->verifiedAt,
 				);
 
 				if ($this->accounts->save($merged, $userId) > 0) {
-					if (
-						$this->credentials !== null
-						&& $merged->credentialSource !== CredentialSource::Vault
-						&& $this->credentials->hasVaultCredential($merged->id)
-					) {
-						$this->credentials->forgetUnlessVault($merged->id);
+					$movedOffVault = $before->credentialSource === CredentialSource::Vault
+						&& $merged->credentialSource !== CredentialSource::Vault;
+
+					if ($movedOffVault) {
+						if ($this->credentials === null) {
+							$errors[] = 'Updated account "' . $name . '", but vault credential cleanup could not run without a credential store';
+							$updated++;
+
+							continue;
+						}
+
+						if (!$this->credentials->forgetUnlessVault($merged->id)) {
+							$errors[] = 'Failed to remove stored vault credential after updating account "' . $name . '"';
+							$updated++;
+
+							continue;
+						}
+
+						if (!$this->credentials->hasVaultCredential($merged->id)) {
+							$this->accounts->recordCredentialChange($merged->id, $userId);
+						}
 					}
 
 					$updated++;
 				} else {
 					$errors[] = 'Failed to update account "' . $name . '"';
 				}
-			} elseif ($step['action'] === 'delete' && isset($existingByName[$name])) {
-				if ($this->accounts->delete($existingByName[$name]->id, $userId)) {
+			} elseif ($step['action'] === 'delete' && $before !== null) {
+				$live = $this->accounts->find($before->id);
+
+				if ($live === null || $live->id !== $before->id || self::nameKey($live->name) !== $step['key']) {
+					$errors[] = 'Planned account "' . $name . '" (id ' . $before->id . ') changed or no longer exists; generate a new plan';
+
+					continue;
+				}
+
+				if ($this->accounts->delete($before->id, $userId)) {
 					$deleted++;
 				} else {
 					$errors[] = 'Failed to delete account "' . $name . '"';
@@ -615,6 +708,33 @@ final class CascProvider {
 			'deleted'   => $deleted,
 			'errors'    => $errors,
 		];
+	}
+
+	/**
+	 * Normalize an account name to match the database utf8mb4_unicode_ci unique key.
+	 *
+	 * @param string $name account name
+	 * @return string normalized comparison key
+	 */
+	private static function nameKey(string $name): string {
+		$trimmed = rtrim($name, ' ');
+
+		if (class_exists(\Collator::class)) {
+			static $collator = null;
+
+			if ($collator === null) {
+				$collator = new \Collator('root');
+				$collator->setStrength(\Collator::PRIMARY);
+			}
+
+			$key = $collator->getSortKey($trimmed);
+
+			if (is_string($key) && $key !== '') {
+				return bin2hex($key);
+			}
+		}
+
+		return mb_strtolower($trimmed, 'UTF-8');
 	}
 
 	/**

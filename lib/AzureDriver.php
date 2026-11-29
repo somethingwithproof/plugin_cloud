@@ -241,6 +241,11 @@ final class AzureDriver implements ProviderDriver {
 	/**
 	 * Verify ARM and Azure Monitor token acquisition and read permission.
 	 *
+	 * Lists VMs via ARM and, when a VM is available in an allowed region, runs a
+	 * regional Azure Monitor metrics:getBatch probe to confirm Monitoring Reader
+	 * access. Returns VerifyStatus::Partial when ARM succeeds and tokens were
+	 * acquired but no VM is available to test metrics access.
+	 *
 	 * @param Account $account    target Azure account
 	 * @param Secret  $credential service principal JSON or empty for Instance
 	 * @return VerifyStatus
@@ -248,21 +253,87 @@ final class AzureDriver implements ProviderDriver {
 	public function verify(Account $account, Secret $credential): VerifyStatus {
 		try {
 			$subscription = $this->subscription($account);
+			$regions      = $this->regions($account);
+			$regionSet    = array_flip($regions);
 			$armToken     = $this->tokenFor($account, $credential, 'arm');
-			// Verify we can also acquire the data-plane metrics token.
-			$this->tokenFor($account, $credential, 'metrics');
+			$metricsToken = $this->tokenFor($account, $credential, 'metrics');
 
-			$this->sendJson(
+			$vmList = $this->sendJson(
 				'GET',
 				'https://' . self::ARM_HOST . '/subscriptions/' . $subscription
 					. '/providers/Microsoft.Compute/virtualMachines?api-version=2024-07-01',
 				$armToken
 			);
 
+			$probe = $this->selectProbeVm($vmList, $regionSet);
+
+			if ($probe === null) {
+				return VerifyStatus::Partial;
+			}
+
+			[$probeRegion, $probeId] = $probe;
+			$now                     = $this->clock->now();
+			$query                   = http_build_query([
+				'metricnamespace' => self::METRIC_NAMESPACE,
+				'metricnames'     => 'Percentage CPU',
+				'aggregation'     => 'Average',
+				'interval'        => 'PT1M',
+				'starttime'       => gmdate('Y-m-d\TH:i:s\Z', $now - 600),
+				'endtime'         => gmdate('Y-m-d\TH:i:s\Z', $now),
+				'api-version'     => '2023-10-01',
+			], '', '&', PHP_QUERY_RFC3986);
+
+			try {
+				$jsonBody = json_encode(['resourceids' => [$probeId]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+			} catch (\JsonException) {
+				return VerifyStatus::Config;
+			}
+
+			$this->sendJson(
+				'POST',
+				'https://' . $probeRegion . '.metrics.monitor.azure.com/subscriptions/'
+					. $subscription . '/metrics:getBatch?' . $query,
+				$metricsToken,
+				$jsonBody
+			);
+
 			return VerifyStatus::Ok;
 		} catch (DriverError $error) {
 			return VerifyStatus::fromError($error->errorClass);
 		}
+	}
+
+	/**
+	 * Pick the first valid VM in an allowlisted region from an ARM VM list response.
+	 *
+	 * @param array<array-key, mixed> $vmList    decoded ARM virtualMachines list response
+	 * @param array<string, int>      $regionSet flipped allowlisted region map
+	 * @return array{string, string}|null [region, armId] pair, or null when no probe VM is available
+	 */
+	private function selectProbeVm(array $vmList, array $regionSet): ?array {
+		$items = is_array($vmList['value'] ?? null) ? $vmList['value'] : [];
+
+		foreach ($items as $item) {
+			if (!is_array($item)) {
+				continue;
+			}
+
+			$id       = is_string($item['id'] ?? null) ? trim($item['id']) : '';
+			$location = is_string($item['location'] ?? null) ? strtolower(trim($item['location'])) : '';
+
+			if (preg_match(self::RESOURCE_ID_RE, $id) !== 1) {
+				continue;
+			}
+
+			if (
+				($regionSet !== [] && isset($regionSet[$location]))
+				|| ($regionSet === [] && preg_match('/^' . self::REGION_RE . '$/', $location) === 1)
+			) {
+				return [$location, $id];
+			}
+		}
+
+		return null;
 	}
 
 	/**
