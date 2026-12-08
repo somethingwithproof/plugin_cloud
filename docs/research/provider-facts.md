@@ -12,6 +12,11 @@ Quotes are verbatim and under 30 words. Where the page was rendered by a script 
 
 ---
 
+
+## DigitalOcean field check, 2026-12-08 UTC
+
+The production DigitalOcean driver discovered all five expected droplets in an existing SmokePing lab. The read-only collector returned a numeric inbound public-bandwidth observation for each droplet at 06:06 UTC, with no provider error. The CPU query returned no numeric observations on these droplets. CPU collection requires the DigitalOcean monitoring agent. Load balancers, credential expiry and throttling were outside this run.
+
 ## DigitalOcean
 
 Sources read: OpenAPI spec `https://docs.digitalocean.com/reference/api/reference/openapi.json` (fetched in full, 3.5 MB), plus the doc pages listed per row.
