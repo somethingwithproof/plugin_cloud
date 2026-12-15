@@ -391,6 +391,15 @@ jobs:
         persist-credentials: false
         path: plugin
 
+    - name: Checkout AWS signing examples
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: awslabs/aws-c-auth
+        ref: ac5652e57911b1cd7a0cea2f3c5f7e34561a6891
+        persist-credentials: false
+        path: aws-c-auth
+        sparse-checkout: tests/aws-signing-test-suite/v4
+
     - name: Install PHP 8.4 with pcov
       uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
       with:
@@ -399,6 +408,9 @@ jobs:
         extensions: intl, xml, json, mbstring, openssl
         ini-values: "pcov.enabled=1, pcov.directory=., date.timezone=America/New_York"
         coverage: pcov
+
+    - name: Check the production signer against the AWS examples
+      run: php plugin/tests/signing-vectors/run.php aws-c-auth/tests/aws-signing-test-suite/v4
 
     - name: Install the locked Pest harness
       id: pest

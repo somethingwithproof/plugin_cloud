@@ -25,7 +25,9 @@
  * Each vector is checked at three steps so a failure names the stage.
  */
 
-require __DIR__ . '/AwsSigV4.php';
+use Somethingwithproof\Cloud\AwsSigV4;
+
+require dirname(__DIR__, 2) . '/lib/AwsSigV4.php';
 
 // The 38 cases of the pinned suite (aws-c-auth ac5652e, tests/aws-signing-test-suite/v4).
 // A missing or extra case stops the run, so a partial copy cannot pass.
@@ -150,10 +152,12 @@ foreach ($contextFiles as $contextFile) {
 }
 
 // The signing-key example from the IAM User Guide, independent of the suite.
-$key = 'AWS4wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY';
-foreach (array('20120215', 'us-east-1', 'iam', 'aws4_request') as $part) {
-	$key = hash_hmac('sha256', $part, $key, true);
-}
+$key = AwsSigV4::signingKey(
+	'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY',
+	'20120215',
+	'us-east-1',
+	'iam'
+);
 $iam = bin2hex($key) === 'f4780e2d9f65fa895f9c67b32ce1baf0b0d8a43505a000a1a9e090d414db404d';
 echo ($iam ? 'pass' : 'FAIL') . " iam-user-guide-signing-key\n";
 $iam ? $pass++ : $fail++;
