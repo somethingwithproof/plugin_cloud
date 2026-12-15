@@ -54,6 +54,7 @@ final class FlowDriver implements ProviderDriver {
 	/** @var list<string> resource ids discovery returns */
 	public static array $present = ['d1', 'd2'];
 	public static int $discoveries = 0;
+	public static int $discoveryWait = 0;
 	/** @var list<string> */
 	public static array $collected = [];
 	public static int $observedAt = 0;
@@ -93,7 +94,8 @@ final class FlowDriver implements ProviderDriver {
 
 		return new Inventory(
 			array_map(fn (string $id) => new CloudResource('droplet', $id, 'Droplet ' . $id, 'nyc3'), self::$present),
-			1
+			1,
+			self::$discoveryWait
 		);
 	}
 
@@ -343,6 +345,30 @@ $result['during_retry'] = $flow_b1();
 $flow_clock->advance(1);
 flow_collector($flow_clock, 'h14')->run(1, 240);
 $result['after_retry'] = $flow_b1();
+
+// A final discovery response can use up the share before any series are mapped.
+$empty = flow_account('Discovery only', 3, 'enabled');
+FlowDriver::$discoveryWait = 900;
+flow_collector($flow_clock, 'h15')->run(3, 240);
+$health = (new HealthRepository(false))->find($empty);
+$result['discovery_wait'] = [
+	$health->discovery->value,
+	$health->collection->value,
+	$health->seriesTotal,
+	$health->retryAt - $flow_clock->now(),
+];
+
+// With mapped series, preserve discovery but stop before reading any metrics.
+FlowDriver::$collected = array();
+$flow_clock->advance(3700);
+flow_collector($flow_clock, 'h16')->run(1, 240);
+$health = (new HealthRepository(false))->find($budgeted);
+$result['discovery_stop'] = [
+	$health->discovery->value,
+	$health->error?->value,
+	$health->retryAt - $flow_clock->now(),
+	$flow_b1(),
+];
 
 db_execute('DELETE FROM data_template_data WHERE local_data_id IN (900001, 900002)');
 unlink($flow_dir . '/token');

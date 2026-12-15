@@ -470,6 +470,17 @@ it('stops once the rate-limit headers leave only what other users of the token a
 		->and($result->retryAfter)->toBe(45);
 });
 
+it('keeps the reset time when the final successful read uses up the share', function () {
+	[$driver, $http] = cloud_do_driver(cloud_do_limited(5000, 2500, CLOUD_DO_NOW + 900));
+
+	$result = $driver->collect(cloud_do_account(), new Secret(CLOUD_DO_TOKEN), [cloud_do_metric('do_cpu_pct')]);
+
+	expect($http->sent)->toHaveCount(1)
+		->and($result->observations)->toHaveCount(1)
+		->and($result->error)->toBeNull()
+		->and($result->retryAfter)->toBe(900);
+});
+
 it('keeps reading while the headers show room in its share', function () {
 	[$driver, $http] = cloud_do_driver(cloud_do_limited(5000, 2501, CLOUD_DO_NOW + 45));
 
@@ -480,6 +491,24 @@ it('keeps reading while the headers show room in its share', function () {
 	);
 
 	expect(count($http->sent))->toBe(2)->and($result->error)->toBeNull();
+});
+
+it('keeps the reset time when the final discovery page uses up the share', function () {
+	[$driver, $http] = cloud_do_driver(static function (string $path): HttpResponse {
+		$last = $path === '/v2/load_balancers';
+
+		return new HttpResponse(200, $last ? [
+			'ratelimit-limit'     => '5000',
+			'ratelimit-remaining' => '2500',
+			'ratelimit-reset'     => (string) (CLOUD_DO_NOW + 900),
+		] : [], json_encode(cloud_do_fixture($last ? 'load_balancers' : 'droplets')));
+	});
+
+	$inventory = $driver->discover(cloud_do_account(), new Secret(CLOUD_DO_TOKEN));
+
+	expect($http->sent)->toHaveCount(2)
+		->and($inventory->resources)->not->toBeEmpty()
+		->and($inventory->retryAfter)->toBe(900);
 });
 
 it('fails discovery rather than return a list cut off by the request share', function () {
