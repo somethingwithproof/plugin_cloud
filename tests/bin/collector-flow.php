@@ -64,6 +64,8 @@ final class FlowDriver implements ProviderDriver {
 	public static int $tick = 0;
 	/** when set, collect answers throttled with this Retry-After */
 	public static int $throttle = 0;
+	/** @var array<int, int|null> response time by throttled account */
+	public static array $throttledAt = [];
 
 	public function __construct(HttpTransport $http) {
 	}
@@ -97,6 +99,9 @@ final class FlowDriver implements ProviderDriver {
 
 	public function collect(Account $account, Secret $credential, array $requests): CollectResult {
 		if (self::$throttle > 0) {
+			self::$clock?->advance(45);
+			self::$throttledAt[$account->id] = self::$clock?->now();
+
 			return new CollectResult([], 1, \Somethingwithproof\Cloud\ErrorClass::Throttled, self::$throttle);
 		}
 
@@ -318,22 +323,24 @@ $result['budget_status']    = array_column(
 	'metric'
 );
 
-// A throttled run records when to try again; a due run before then does
-// nothing, and the first run after it collects.
+// The provider responds 45 seconds into collection. The full delay starts then.
 FlowDriver::$throttle = 900;
+FlowDriver::$clock    = $flow_clock;
+FlowDriver::$tick     = 0;
 $flow_clock->advance(300);
-$result['throttled_at'] = $flow_clock->now();
 flow_collector($flow_clock, 'h12')->run(1, 240);
+$result['throttled_at'] = FlowDriver::$throttledAt[$budgeted];
+FlowDriver::$clock = null;
 $result['throttled_health'] = db_fetch_row_prepared(
 	'SELECT collection, error_class, retry_at FROM plugin_cloud_health WHERE account_id = ?',
 	array($budgeted)
 );
 FlowDriver::$throttle  = 0;
 FlowDriver::$collected = array();
-$flow_clock->advance(300);
+$flow_clock->advance($result['throttled_at'] + 899 - $flow_clock->now());
 flow_collector($flow_clock, 'h13')->run(1, 240);
 $result['during_retry'] = $flow_b1();
-$flow_clock->advance(700);
+$flow_clock->advance(1);
 flow_collector($flow_clock, 'h14')->run(1, 240);
 $result['after_retry'] = $flow_b1();
 

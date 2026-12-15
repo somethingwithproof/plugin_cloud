@@ -315,7 +315,7 @@ it('handles skipped leases, budget exhaustion, retry-after pauses, missing drive
 	expect(array_column($GLOBALS['__cloud_log'], 'message'))->toContain('WARNING: Account 1: credential unavailable: no credential is stored for this account');
 });
 
-it('handles discovery throttling, budget capping, and partial collection errors in Collector', function () {
+it('starts the retry delay when the provider throttles the account', function (bool $duringDiscovery) {
 	$clock = new FixedClock(1731542400);
 	$vault = cloud_temp_vault_secret(1, 'dop_v1_token');
 
@@ -343,13 +343,26 @@ it('handles discovery throttling, budget capping, and partial collection errors 
 			],
 		];
 
-		// Discovery throws Throttled with Retry-After => skips collect and records retry_at.
+		if (!$duringDiscovery) {
+			$GLOBALS['__cloud_db_rows']['FROM plugin_cloud_health WHERE account_id = ?'] = [
+				['account_id' => 1, 'discovered_at' => $clock->now()],
+			];
+		}
+
 		$throttledDrivers = new Drivers(static fn (OutboundPolicy $p): HttpTransport => new RefusingTransport());
 		$throttledDrivers->register(
 			Provider::DigitalOcean,
 			static fn (HttpTransport $http): ProviderDriver => cloud_fake_driver(
-				onDiscover: static function (): Inventory {
-					throw new DriverError(ErrorClass::Throttled, 'rate limited', 120);
+				onDiscover: static function () use ($clock, $duringDiscovery): Inventory {
+					expect($duringDiscovery)->toBeTrue();
+					$clock->advance(45);
+					throw new DriverError(ErrorClass::Throttled, 'rate limited', 300);
+				},
+				onCollect: static function () use ($clock, $duringDiscovery): CollectResult {
+					expect($duringDiscovery)->toBeFalse();
+					$clock->advance(45);
+
+					return new CollectResult([], 1, ErrorClass::Throttled, 300);
 				}
 			)
 		);
@@ -380,11 +393,12 @@ it('handles discovery throttling, budget capping, and partial collection errors 
 		));
 		expect($healthWrites[0]['params'][4])->toBe(CollectionState::Failed->value)
 			->and($healthWrites[0]['params'][5])->toBe(ErrorClass::Throttled->value)
-			->and($healthWrites[0]['params'][12])->toBe(1731542520);
+			->and($healthWrites[0]['params'][1])->toBe(1731542400)
+			->and($healthWrites[0]['params'][12])->toBe(1731542400 + 45 + 300);
 	} finally {
 		@unlink($vault['keyFile']);
 	}
-});
+})->with(['discovery' => [true], 'collection' => [false]]);
 
 it('exercises SettingsRepository, Verifier, Log, SystemClock, RefusingTransport, and repository helpers', function () {
 	$clock = new SystemClock();
