@@ -28,6 +28,8 @@ use Somethingwithproof\Cloud\HttpResponse;
 use Somethingwithproof\Cloud\HttpTransport;
 use Somethingwithproof\Cloud\MetricRequest;
 use Somethingwithproof\Cloud\OutboundPolicy;
+use Somethingwithproof\Cloud\RefusingTransport;
+use Somethingwithproof\Cloud\RequestBudget;
 use Somethingwithproof\Cloud\Secret;
 use Somethingwithproof\Cloud\TransportError;
 use Somethingwithproof\Cloud\VerifyStatus;
@@ -249,6 +251,79 @@ it('batches Azure Monitor metrics:getBatch up to 50 resources, handles 429/529 t
 	expect($estimate->requestsPerCollection)->toBe(2)
 		->and($estimate->requestsPerMonth)->toBe(2 * 8640)
 		->and($estimate->monthlyCost)->toBeGreaterThan(0.0);
+});
+
+it('estimates the Azure batches sent for each region, namespace and aggregation', function () {
+	$account = cloud_az_account([
+		'scope' => json_encode(['tenant' => CLOUD_AZ_TENANT, 'subscription' => CLOUD_AZ_SUB, 'regions' => 'eastus,westus']),
+	]);
+	[$driver] = cloud_az_driver($account, static function (HttpRequest $request): HttpResponse {
+		return str_contains($request->url, 'login.microsoftonline.com')
+			? new HttpResponse(200, [], '{"access_token":"metrics-token","expires_in":3600}')
+			: new HttpResponse(200, [], '{"values":[]}');
+	});
+	$base = '/subscriptions/' . CLOUD_AZ_SUB . '/resourceGroups/rg1/providers/';
+	$vm   = $base . 'Microsoft.Compute/virtualMachines/';
+	$net  = 'eastus|' . $base . 'Microsoft.Network/';
+	$requests = [
+		new MetricRequest(1, AzureDriver::TYPE_VM, 'eastus|' . $vm . 'vm1', 'azvm_cpu_pct'),
+		new MetricRequest(1, AzureDriver::TYPE_VM, 'eastus|' . $vm . 'vm1', 'azvm_net_in_Bps'),
+		new MetricRequest(2, AzureDriver::TYPE_VM, 'westus|' . $vm . 'vm2', 'azvm_cpu_pct'),
+		new MetricRequest(3, AzureDriver::TYPE_APPGW, $net . 'applicationGateways/gw', 'azgw_healthy_hosts'),
+		new MetricRequest(4, AzureDriver::TYPE_APPGW, $net . 'loadBalancers/lb', 'azgw_healthy_hosts'),
+	];
+
+	$result   = $driver->collect($account, cloud_az_cred(), $requests);
+	$estimate = $driver->estimate($requests, 300);
+
+	expect($result->error)->toBeNull()
+		->and($result->requests)->toBe(5)
+		->and($estimate->requestsPerCollection)->toBe($result->requests)
+		->and($estimate->requestsPerMonth)->toBe(43200)
+		->and($estimate->monthlyCost)->toBe(0.432);
+});
+
+it('keeps the first affordable Azure series in order across batch boundaries', function () {
+	$account = cloud_az_account(['monthly_ceiling' => 0.0864]);
+	$driver  = new AzureDriver(new RefusingTransport(), new FixedClock(CLOUD_AZ_NOW));
+	$base    = '/subscriptions/' . CLOUD_AZ_SUB . '/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/';
+	$wanted  = [];
+
+	for ($id = 1; $id <= 51; $id++) {
+		$armId    = ($id === 1 ? '' : 'eastus|') . $base . $id;
+		$wanted[] = new MetricRequest($id, AzureDriver::TYPE_VM, $armId, 'azvm_cpu_pct');
+		$wanted[] = new MetricRequest($id, AzureDriver::TYPE_VM, $armId, 'azvm_dsk_rd_ops');
+	}
+
+	// Both metrics on each of the first 50 VMs fit in a single Average batch.
+	[$fit, $left] = RequestBudget::split($account, $driver, $wanted, 0);
+	expect($fit)->toBe(array_slice($wanted, 0, 100))
+		->and($left)->toBe(array_slice($wanted, 100));
+});
+
+it('stops before the first unaffordable Azure batch even when later metrics could share the first call', function () {
+	$account = cloud_az_account(['monthly_ceiling' => 0.10]);
+	$driver  = new AzureDriver(new RefusingTransport(), new FixedClock(CLOUD_AZ_NOW));
+	$base    = 'eastus|/subscriptions/' . CLOUD_AZ_SUB . '/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/';
+	$wanted  = [
+		new MetricRequest(1, AzureDriver::TYPE_VM, $base . 'vm1', 'azvm_cpu_pct'),
+		new MetricRequest(1, AzureDriver::TYPE_VM, $base . 'vm1', 'azvm_net_in_Bps'),
+		new MetricRequest(2, AzureDriver::TYPE_VM, $base . 'vm2', 'azvm_cpu_pct'),
+		new MetricRequest(3, AzureDriver::TYPE_VM, $base . 'vm3', 'azvm_cpu_pct'),
+	];
+
+	expect(RequestBudget::split($account, $driver, $wanted, 0))->toBe([[$wanted[0]], array_slice($wanted, 1)]);
+});
+
+it('compares the Azure ceiling before rounding the monthly preview', function () {
+	$account = cloud_az_account(['collect_interval' => 420, 'monthly_ceiling' => 0.0617]);
+	$driver  = new AzureDriver(new RefusingTransport(), new FixedClock(CLOUD_AZ_NOW));
+	$id      = 'eastus|/subscriptions/' . CLOUD_AZ_SUB . '/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/vm';
+	$wanted  = [new MetricRequest(1, AzureDriver::TYPE_VM, $id, 'azvm_cpu_pct')];
+
+	// 6,172 calls cost $0.06172, above a ceiling equal to the four-decimal preview.
+	expect($driver->estimate($wanted, 420)->monthlyCost)->toBe(0.0617)
+		->and(RequestBudget::split($account, $driver, $wanted, 0))->toBe([[], $wanted]);
 });
 
 it('verifies Azure Monitor metrics:getBatch access when a VM is available and reports permission failures', function () {

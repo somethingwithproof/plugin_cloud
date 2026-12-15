@@ -460,29 +460,15 @@ final class AzureDriver implements ProviderDriver {
 		$error   = null;
 
 		foreach ($requests as $request) {
-			$spec = self::METRICS[$request->metric] ?? null;
+			$target = self::batchTarget($request, $regionSet, $defaultRegion);
 
-			if ($spec === null || $request->resourceType !== $spec[0]) {
+			if ($target === null) {
 				$error ??= ErrorClass::Config;
 
 				continue;
 			}
 
-			[$region, $armId] = self::splitRegionAndArmId($request->providerId, $regionSet, $defaultRegion);
-
-			if ($region === null || preg_match(self::ID_PATTERNS[$spec[0]], $armId) !== 1) {
-				$error ??= ErrorClass::Config;
-
-				continue;
-			}
-
-			$namespace = $spec[1];
-
-			if ($spec[0] === self::TYPE_APPGW && stripos($armId, '/providers/Microsoft.Network/loadBalancers/') !== false) {
-				$namespace = 'Microsoft.Network/loadBalancers';
-			}
-
-			$aggregation                                          = $spec[3];
+			[$region, $namespace, $aggregation, $armId] = $target;
 			$grouped[$region][$namespace][$aggregation][$armId][] = $request;
 		}
 
@@ -620,31 +606,106 @@ final class AzureDriver implements ProviderDriver {
 	 * one region, namespace, and aggregation, billed at $0.01 per 1,000 calls at list
 	 * price (excluding shared subscription free tiers, per UsageEstimate).
 	 */
-	public function estimate(array $requests, int $intervalSeconds): UsageEstimate {
-		if ($requests === []) {
-			return new UsageEstimate(0, 0, 0.0, self::PRICE_SOURCE, self::PRICE_CHECKED);
-		}
-
-		/** @var array<string, array<string, true>> $buckets namespace|aggregation => (providerId => true) */
-		$buckets = [];
-
-		foreach ($requests as $request) {
-			$spec                                    = self::METRICS[$request->metric] ?? null;
-			$bucket                                  = ($spec !== null ? $spec[1] : self::METRIC_NAMESPACE) . '|' . ($spec !== null ? $spec[3] : 'Average');
-			$buckets[$bucket][$request->providerId] = true;
-		}
-
-		$perCollection = 0;
-
-		foreach ($buckets as $resources) {
-			$perCollection += (int) ceil(count($resources) / self::MAX_BATCH);
-		}
-
-		$collections = self::MONTH / max(1, $intervalSeconds);
-		$perMonth    = (int) ceil($perCollection * $collections);
-		$monthlyCost = round($perMonth * self::PRICE_PER_CALL, 4);
+	public function estimate(array $requests, int $intervalSeconds, ?Account $account = null): UsageEstimate {
+		$perCollection = count($this->batchStarts($requests, $account));
+		$perMonth      = self::monthlyRequests($perCollection, $intervalSeconds);
+		$monthlyCost   = round($perMonth * self::PRICE_PER_CALL, 4);
 
 		return new UsageEstimate($perCollection, $perMonth, $monthlyCost, self::PRICE_SOURCE, self::PRICE_CHECKED);
+	}
+
+	/**
+	 * Keep the stored order up to the first series that opens an unaffordable batch.
+	 *
+	 * @param list<MetricRequest> $requests
+	 */
+	public function affordablePrefix(Account $account, array $requests): int {
+		if ($account->monthlyCeiling === null) {
+			return count($requests);
+		}
+
+		foreach ($this->batchStarts($requests, $account) as $batch => $index) {
+			$perMonth = self::monthlyRequests($batch + 1, $account->collectInterval);
+
+			// Retain the full five-decimal call price when comparing with the ceiling.
+			if (round($perMonth * self::PRICE_PER_CALL, 5) > $account->monthlyCeiling) {
+				return $index;
+			}
+		}
+
+		return count($requests);
+	}
+
+	/**
+	 * Project the number of batch calls over a 30-day month.
+	 */
+	private static function monthlyRequests(int $batches, int $intervalSeconds): int {
+		return (int) ceil($batches * self::MONTH / max(1, $intervalSeconds));
+	}
+
+	/**
+	 * Only the first metric for a distinct resource takes a slot in its group.
+	 *
+	 * @param list<MetricRequest> $requests
+	 * @return list<int> series indexes that require another metrics:getBatch call
+	 */
+	private function batchStarts(array $requests, ?Account $account): array {
+		$regions       = $account === null ? [] : $this->regions($account);
+		$regionSet     = array_flip($regions);
+		$defaultRegion = $account === null ? '' : ($regions[0] ?? null);
+		$seen          = [];
+		$starts        = [];
+
+		foreach ($requests as $index => $request) {
+			$target = self::batchTarget($request, $regionSet, $defaultRegion);
+
+			if ($target === null) {
+				continue;
+			}
+
+			[$region, $namespace, $aggregation, $armId] = $target;
+			$group = $region . '|' . $namespace . '|' . $aggregation;
+
+			if (isset($seen[$group][$armId])) {
+				continue;
+			}
+
+			if (count($seen[$group] ?? []) % self::MAX_BATCH === 0) {
+				$starts[] = $index;
+			}
+
+			$seen[$group][$armId] = true;
+		}
+
+		return $starts;
+	}
+
+	/**
+	 * Resolve the same resource and grouping keys for collection and budgeting.
+	 *
+	 * @param array<string, int> $regionSet
+	 * @return array{string, string, string, string}|null region, namespace, aggregation and ARM ID
+	 */
+	private static function batchTarget(MetricRequest $request, array $regionSet, ?string $defaultRegion): ?array {
+		$spec = self::METRICS[$request->metric] ?? null;
+
+		if ($spec === null || $request->resourceType !== $spec[0]) {
+			return null;
+		}
+
+		[$region, $armId] = self::splitRegionAndArmId($request->providerId, $regionSet, $defaultRegion);
+
+		if ($region === null || preg_match(self::ID_PATTERNS[$spec[0]], $armId) !== 1) {
+			return null;
+		}
+
+		$namespace = $spec[1];
+
+		if ($spec[0] === self::TYPE_APPGW && stripos($armId, '/providers/Microsoft.Network/loadBalancers/') !== false) {
+			$namespace = 'Microsoft.Network/loadBalancers';
+		}
+
+		return [$region, $namespace, $spec[3], $armId];
 	}
 
 	/**

@@ -20,6 +20,7 @@
 
 use Somethingwithproof\Cloud\Account;
 use Somethingwithproof\Cloud\AwsDriver;
+use Somethingwithproof\Cloud\AzureDriver;
 use Somethingwithproof\Cloud\CostPreview;
 use Somethingwithproof\Cloud\DigitalOceanDriver;
 use Somethingwithproof\Cloud\Drivers;
@@ -111,6 +112,37 @@ it('previews unprefixed AWS resources in the same batch as the first configured 
 			->and($requested->monthlyCost)->toBe(0.3283)
 			->and($collected->requestsPerCollection)->toBe(1)
 			->and($collected->monthlyCost)->toBe(0.2419);
+	} finally {
+		$GLOBALS['__cloud_db_rows'] = [];
+	}
+});
+
+it('previews Azure batches using the account default region before and after applying the ceiling', function () {
+	$account = cloud_cost_account([
+		'provider'        => 'azure',
+		'scope'           => json_encode(['regions' => 'westus,eastus']),
+		'monthly_ceiling' => 0.10,
+	]);
+	$clock   = new FixedClock(1_800_000_000);
+	$driver  = new AzureDriver(new RefusingTransport(), $clock);
+	$preview = new CostPreview(new ResourceRepository(false, $clock), new SeriesRepository(false));
+	$base    = '/subscriptions/7c9e6679-7425-40de-944b-e07fc1f90ae7/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/';
+	$GLOBALS['__cloud_db_rows'] = [
+		'FROM plugin_cloud_series' => [
+			['resource_id' => 1, 'type' => AzureDriver::TYPE_VM, 'provider_id' => $base . 'a', 'metric' => 'azvm_cpu_pct'],
+			['resource_id' => 2, 'type' => AzureDriver::TYPE_VM, 'provider_id' => 'westus|' . $base . 'b', 'metric' => 'azvm_cpu_pct'],
+			['resource_id' => 3, 'type' => AzureDriver::TYPE_VM, 'provider_id' => 'eastus|' . $base . 'c', 'metric' => 'azvm_cpu_pct'],
+		],
+	];
+
+	try {
+		$requested = $preview->requested($account, $driver);
+		$collected = $preview->collected($account, $driver);
+
+		expect($requested->requestsPerCollection)->toBe(2)
+			->and($requested->monthlyCost)->toBe(0.1728)
+			->and($collected->requestsPerCollection)->toBe(1)
+			->and($collected->monthlyCost)->toBe(0.0864);
 	} finally {
 		$GLOBALS['__cloud_db_rows'] = [];
 	}

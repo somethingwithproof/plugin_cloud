@@ -121,12 +121,12 @@ final class CostPreview {
 	}
 
 	/**
-	 * Supply the default region for AWS resources stored without a region prefix.
+	 * Supply the default region for resources stored without a region prefix.
 	 *
 	 * @param list<MetricRequest> $requests
 	 */
 	private static function estimateSeries(Account $account, ProviderDriver $driver, array $requests): UsageEstimate {
-		return $driver instanceof AwsDriver
+		return $driver instanceof AwsDriver || $driver instanceof AzureDriver
 			? $driver->estimate($requests, $account->collectInterval, $account)
 			: $driver->estimate($requests, $account->collectInterval);
 	}
