@@ -200,23 +200,27 @@ final class ScriptServer {
 	 * Seconds since the newest datapoint with a value, or since discovery
 	 * when there is none; never negative, always numeric (REQ-SS-003). A
 	 * series skipped for budget keeps its last datapoint, and with it its
-	 * age, whatever status the skip recorded.
+	 * age, whatever status the skip recorded. Ignore timestamps beyond the
+	 * clock skew allowance so they cannot reset a stale collection alert.
 	 *
 	 * @param array{id: int, providerId: string, name: string, firstSeen: int, lifecycle: string} $resource
 	 * @param array<string, array{observation: Observation, status: string}> $entries
 	 */
 	private function age(array $resource, array $entries): int {
+		$now    = $this->clock->now();
 		$newest = 0;
 
 		foreach ($entries as $entry) {
-			if ($entry['observation']->value !== null) {
-				$newest = max($newest, $entry['observation']->observedAt);
+			$observation = $entry['observation'];
+
+			if ($observation->value !== null && $observation->observedAt <= $now + FreshnessEvaluator::SKEW_ALLOWANCE) {
+				$newest = max($newest, $observation->observedAt);
 			}
 		}
 
 		$since = $newest > 0 ? $newest : $resource['firstSeen'];
 
-		return max(0, $this->clock->now() - $since);
+		return max(0, $now - $since);
 	}
 
 	/**
