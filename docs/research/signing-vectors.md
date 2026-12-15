@@ -22,7 +22,7 @@ No vector files are copied into this repository. Each check reads its source fro
 | [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515.txt), Appendix A.2 | RFC text | IETF Trust Legal Provisions | Read at test time from the RFC text |
 | [Microsoft identity platform: client credentials flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow) | page dated 2026-01-30 | Microsoft documentation | Read at test time from the saved page |
 
-Before milestone 2 adds these checks to CI, it should decide whether to download the AWS suite at the pinned commit in CI or vendor it under `tests/fixtures/` with its Apache-2.0 notice. Apache-2.0 files can be distributed with GPL-2.0-or-later test code but are not GPL-2.0-only compatible, so vendored files stay out of release archives.
+The unit coverage job checks out the AWS examples at the commit above. It reads the v4 fixtures as data and runs the plugin's own signer. The examples stay outside the plugin checkout and release archive. Reuse the same AWS checkout for offline runs.
 
 ## Method
 
@@ -34,13 +34,13 @@ php tests/signing-vectors/jwt-rs256.php rfc7515.txt
 php tests/signing-vectors/entra-form.php client-creds-grant-flow.html
 ```
 
-**AWS.** `AwsSigV4.php` is a pure function from method, path, query, headers, body, credentials, region, service, and time to the canonical request, string to sign, signature, and `Authorization` value. `run.php` parses each vector's `request.txt` (folded header lines included), applies the vector's `context.json` flags (`normalize`, `sign_body`, `omit_session_token`), and compares all three intermediate outputs, so a failure names the stage that diverged. The 38 vectors cover path normalization and its absence, dot segments, repeated slashes, spaces and UTF-8 in paths and queries, query ordering by key and case, duplicate and folded headers, value trimming, session tokens signed and attached after signing, and form-encoded bodies.
+**AWS.** [The production signer](../../lib/AwsSigV4.php) is a pure function from method, path, query, headers, body, credentials, region, service, and time to the canonical request, string to sign, signature, and `Authorization` value. `run.php` parses each vector's `request.txt` (folded header lines included), applies the vector's `context.json` flags (`normalize`, `sign_body`, `omit_session_token`), and compares all three intermediate outputs, so a failure names the stage that diverged. The 38 vectors cover path normalization and its absence, dot segments, repeated slashes, spaces and UTF-8 in paths and queries, query ordering by key and case, duplicate and folded headers, value trimming, session tokens signed and attached after signing, and form-encoded bodies.
 
-**Mutation check.** Three deliberate faults show what the suite catches:
+**Mutation check.** The following results come from changing one detail at a time in the production signer and running the 39 examples.
 
 | Fault | Vectors failed |
 |---|---|
-| Wrong last element in the key derivation (`aws4_requesT`) | 38 of 39 |
+| Wrong last element in the key derivation (`aws4_requesT`) | 39 of 39 |
 | Header values not trimmed or collapsed | 1 of 39 |
 | Duplicate query keys not ordered by value | 0 of 39 |
 
