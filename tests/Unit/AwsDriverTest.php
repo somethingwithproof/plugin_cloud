@@ -350,6 +350,83 @@ it('estimates CloudWatch GetMetricData monthly cost and integrates with RequestB
 		->and(count($left))->toBe(885);
 });
 
+it('estimates the same regional CloudWatch batches that collection sends', function () {
+	$account = cloud_aws_account([
+		'scope' => json_encode(['account_id' => '123456789012', 'regions' => 'us-east-1,us-west-2']),
+	]);
+	[$driver, $http] = cloud_aws_driver($account, static fn (): HttpResponse => new HttpResponse(
+		200, [], '<GetMetricDataResponse><GetMetricDataResult><MetricDataResults/></GetMetricDataResult></GetMetricDataResponse>'
+	));
+	$wanted = [
+		new MetricRequest(1, AwsDriver::TYPE_EC2, 'us-east-1/i-01234567', 'ec2_cpu_pct'),
+		new MetricRequest(2, AwsDriver::TYPE_EC2, 'us-west-2/i-01234567', 'ec2_cpu_pct'),
+	];
+	$estimate = $driver->estimate($wanted, 300);
+	expect($http->sent)->toBeEmpty();
+
+	$result = $driver->collect($account, cloud_aws_cred(), $wanted);
+	expect($result->error)->toBeNull()
+		->and($result->requests)->toBe(2)
+		->and($estimate->requestsPerCollection)->toBe($result->requests)
+		->and($estimate->requestsPerMonth)->toBe(17280)
+		->and($estimate->monthlyCost)->toBe(0.1728);
+});
+
+it('prices CloudWatch metrics by the regional rates in the cost model', function (string $region, float $cost) {
+	$account = cloud_aws_account([
+		'scope'           => json_encode(['account_id' => '123456789012', 'regions' => $region]),
+		'monthly_ceiling' => $cost,
+	]);
+	[$driver] = cloud_aws_driver($account, static fn () => throw new LogicException('Unexpected provider call'));
+	$wanted = [];
+
+	for ($i = 1; $i <= 100; $i++) {
+		$wanted[] = new MetricRequest($i, AwsDriver::TYPE_EC2, sprintf('%s/i-%017x', $region, $i), 'ec2_cpu_pct');
+	}
+
+	expect($driver->estimate($wanted, 300)->monthlyCost)->toBe($cost)
+		->and(RequestBudget::split($account, $driver, $wanted, 0))->toBe([$wanted, []]);
+})->with([
+	['us-east-1', 8.64],
+	['sa-east-1', 12.096],
+	['us-gov-east-1', 11.232],
+	['us-gov-west-1', 11.232],
+]);
+
+it('keeps the longest affordable CloudWatch prefix in stored order', function (array $regions, float $ceiling, int $count) {
+	$account = cloud_aws_account([
+		'scope'           => json_encode(['account_id' => '123456789012', 'regions' => 'sa-east-1,us-east-1']),
+		'monthly_ceiling' => $ceiling,
+	]);
+	[$driver] = cloud_aws_driver($account, static fn () => throw new LogicException('Unexpected provider call'));
+	$wanted = [];
+
+	foreach ($regions as $i => $region) {
+		$wanted[] = new MetricRequest($i + 1, AwsDriver::TYPE_EC2, sprintf('%s/i-%017x', $region, $i), 'ec2_cpu_pct');
+	}
+
+	// A 300 s interval costs $0.12096 per series in São Paulo, $0.0864 in Virginia.
+	[$fit, $left] = RequestBudget::split($account, $driver, $wanted, 0);
+	expect($fit)->toBe(array_slice($wanted, 0, $count))
+		->and($left)->toBe(array_slice($wanted, $count));
+})->with([
+	'higher price first'    => [['sa-east-1', 'us-east-1', 'us-east-1'], 0.10, 0],
+	'lower price first'     => [['us-east-1', 'sa-east-1', 'sa-east-1'], 0.10, 1],
+	'exact mixed ceiling'   => [['us-east-1', 'sa-east-1', 'sa-east-1'], 0.20736, 2],
+	'rounded preview fits'  => [['sa-east-1', 'sa-east-1'], 0.2419, 1],
+]);
+
+it('budgets unprefixed CloudWatch resources in the first configured region', function () {
+	$account = cloud_aws_account([
+		'scope'           => json_encode(['account_id' => '123456789012', 'regions' => 'sa-east-1,us-east-1']),
+		'monthly_ceiling' => 0.10,
+	]);
+	[$driver] = cloud_aws_driver($account, static fn () => throw new LogicException('Unexpected provider call'));
+	$wanted = [new MetricRequest(1, AwsDriver::TYPE_ELB, 'app/example/0123456789abcdef', 'alb_req_ps')];
+
+	expect(RequestBudget::split($account, $driver, $wanted, 0))->toBe([[], $wanted]);
+});
+
 it('reports per-query CloudWatch Forbidden and InternalError statuses while retaining sibling data across NextToken pages', function () {
 	$account = cloud_aws_account();
 	$page    = 0;

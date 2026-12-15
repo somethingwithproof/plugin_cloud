@@ -106,7 +106,7 @@ final class CostPreview {
 	public function collected(Account $account, ProviderDriver $driver, int $discoveryRequests = 0): UsageEstimate {
 		[$fit] = RequestBudget::split($account, $driver, $this->series->enabledFor($account->id), $discoveryRequests);
 
-		return $driver->estimate($fit, $account->collectInterval);
+		return self::estimateSeries($account, $driver, $fit);
 	}
 
 	/**
@@ -117,7 +117,18 @@ final class CostPreview {
 	 * @return UsageEstimate uncapped request and cost estimate
 	 */
 	public function requested(Account $account, ProviderDriver $driver): UsageEstimate {
-		return $driver->estimate($this->series->enabledFor($account->id), $account->collectInterval);
+		return self::estimateSeries($account, $driver, $this->series->enabledFor($account->id));
+	}
+
+	/**
+	 * Supply the default region for AWS resources stored without a region prefix.
+	 *
+	 * @param list<MetricRequest> $requests
+	 */
+	private static function estimateSeries(Account $account, ProviderDriver $driver, array $requests): UsageEstimate {
+		return $driver instanceof AwsDriver
+			? $driver->estimate($requests, $account->collectInterval, $account)
+			: $driver->estimate($requests, $account->collectInterval);
 	}
 
 	/**
