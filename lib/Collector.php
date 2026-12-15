@@ -199,6 +199,7 @@ final class Collector {
 		$discoveredAt = $previous->discoveredAt;
 		$discovery    = $previous->discovery;
 		$throttled    = null;
+		$throttledAt  = null;
 
 		if ($now - $previous->discoveredAt >= $account->discoverInterval) {
 			try {
@@ -221,7 +222,8 @@ final class Collector {
 
 				// Collecting now would only be throttled too.
 				if ($e instanceof DriverError && $e->errorClass === ErrorClass::Throttled) {
-					$throttled = new CollectResult([], 0, ErrorClass::Throttled, $e->retryAfter);
+					$throttledAt = $this->clock->now();
+					$throttled   = new CollectResult([], 0, ErrorClass::Throttled, $e->retryAfter);
 				}
 			}
 		}
@@ -243,7 +245,9 @@ final class Collector {
 		}
 
 		$result = $throttled ?? ($fit === [] ? new CollectResult([], 0) : $driver->collect($account, $credential, $fit));
-		$read   = 0;
+		// Retry-After is relative to the provider response, not the start of this run.
+		$retryAt = $result->retryAfter > 0 ? ($throttledAt ?? $this->clock->now()) + $result->retryAfter : 0;
+		$read    = 0;
 
 		foreach ($result->observations as $observation) {
 			$this->observations->write($account->id, $this->holder, $this->clock->now(), $observation);
@@ -269,7 +273,7 @@ final class Collector {
 			seriesRead: $read,
 			discoveredAt: $discoveredAt,
 			discovery: $discovery,
-			retryAt: $result->retryAfter > 0 ? $now + $result->retryAfter : 0,
+			retryAt: $retryAt,
 		), $this->holder, $this->clock->now());
 	}
 }
