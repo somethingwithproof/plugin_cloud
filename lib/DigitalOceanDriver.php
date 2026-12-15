@@ -220,7 +220,7 @@ final class DigitalOceanDriver implements ProviderDriver {
 			}
 		}
 
-		return new Inventory($resources, $requests);
+		return new Inventory($resources, $requests, $this->exhausted ?? 0);
 	}
 
 	/**
@@ -241,8 +241,7 @@ final class DigitalOceanDriver implements ProviderDriver {
 
 		foreach ($requests as $request) {
 			if ($this->exhausted !== null) {
-				$error      = ErrorClass::Throttled;
-				$retryAfter = $this->exhausted;
+				$error = ErrorClass::Throttled;
 
 				break;
 			}
@@ -296,7 +295,8 @@ final class DigitalOceanDriver implements ProviderDriver {
 			}
 		}
 
-		return new CollectResult($observations, $sent, $error, $retryAfter);
+		// The last successful response can consume the share without interrupting this run.
+		return new CollectResult($observations, $sent, $error, $this->exhausted ?? $retryAfter);
 	}
 
 	/**

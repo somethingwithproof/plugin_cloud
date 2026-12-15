@@ -315,7 +315,9 @@ it('collects only what is due, owned, enabled, mapped, and leased', function () 
 			'retry_at'    => (string) ($r['throttled_at'] + 900),
 		])
 		->and($r['during_retry'])->toBe([])
-		->and($r['after_retry'])->toBe(['b1/m_a', 'b1/m_b']);
+		->and($r['after_retry'])->toBe(['b1/m_a', 'b1/m_b'])
+		->and($r['discovery_wait'])->toBe(['ok', 'ok', 0, 900])
+		->and($r['discovery_stop'])->toBe(['ok', 'throttled', 900, []]);
 });
 
 it('honours keep tables on uninstall when the runtime is refused', function () {

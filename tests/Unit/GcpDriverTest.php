@@ -18,6 +18,7 @@
  */
 
 use Somethingwithproof\Cloud\Account;
+use Somethingwithproof\Cloud\ErrorClass;
 use Somethingwithproof\Cloud\FixedClock;
 use Somethingwithproof\Cloud\GcpAuth;
 use Somethingwithproof\Cloud\GcpDriver;
@@ -326,3 +327,57 @@ it('chunks GCP Monitoring instance filters server-side and reports executionErro
 	expect($execErr->observations)->toBe([])
 		->and($execErr->error)->toBe(\Somethingwithproof\Cloud\ErrorClass::Permission);
 });
+
+it('retains valid points but stops paging, chunking and reading other metrics on a Monitoring throttle', function (
+	array $errors,
+	array $headers,
+	ErrorClass $expectedError,
+	int $expectedWait,
+	int $expectedCalls
+) {
+	$account = cloud_gcp_account(['credential_source' => 'instance']);
+	$calls   = 0;
+
+	[$driver] = cloud_gcp_driver($account, static function (HttpRequest $req) use (&$calls, $errors, $headers): HttpResponse {
+		if ($req->url === GcpAuth::METADATA_URL) {
+			return new HttpResponse(200, [], (string) json_encode(['access_token' => 'ya29.meta', 'expires_in' => 1800]));
+		}
+
+		if (++$calls > 1) {
+			return new HttpResponse(200, [], '{}');
+		}
+
+		return new HttpResponse(200, $headers, json_encode([
+			'executionErrors' => $errors,
+			'nextPageToken'   => 'page2',
+			'timeSeries'      => [[
+				'resource' => ['labels' => ['instance_id' => '1001']],
+				'points'   => [[
+					'interval' => ['endTime' => '2024-11-13T23:55:00Z'],
+					'value'    => ['doubleValue' => 0.5],
+				]],
+			]],
+		], JSON_THROW_ON_ERROR));
+	});
+
+	$requests = [];
+
+	for ($i = 1; $i <= 51; $i++) {
+		$requests[] = new MetricRequest($i, GcpDriver::TYPE_INSTANCE, (string) (1000 + $i), 'gce_cpu_pct');
+	}
+
+	$requests[] = new MetricRequest(1, GcpDriver::TYPE_INSTANCE, '1001', 'gce_net_in_Bps');
+	$result     = $driver->collect($account, new Secret(''), $requests);
+
+	expect($calls)->toBe($expectedCalls)
+		->and($result->requests)->toBe($expectedCalls)
+		->and($result->error)->toBe($expectedError)
+		->and($result->retryAfter)->toBe($expectedWait)
+		->and($result->observations)->toHaveCount(1)
+		->and($result->observations[0]->value)->toBe(50.0);
+})->with([
+	'throttle'             => [[['code' => 8]], ['retry-after' => '900'], ErrorClass::Throttled, 900, 1],
+	'no delay specified'   => [[['code' => 8]], [], ErrorClass::Throttled, 0, 1],
+	'permission and quota' => [[['code' => 7], ['code' => 8]], ['retry-after' => '7200'], ErrorClass::Permission, 3600, 1],
+	'non-throttle error'   => [[['code' => 14]], ['retry-after' => '900'], ErrorClass::Transient, 0, 4],
+]);

@@ -200,10 +200,17 @@ final class Collector {
 		$discovery    = $previous->discovery;
 		$throttled    = null;
 		$throttledAt  = null;
+		$discoveryWait = 0;
 
 		if ($now - $previous->discoveredAt >= $account->discoverInterval) {
 			try {
-				$inventory    = $driver->discover($account, $credential);
+				$inventory = $driver->discover($account, $credential);
+
+				if ($inventory->retryAfter > 0) {
+					$throttledAt   = $this->clock->now();
+					$discoveryWait = $inventory->retryAfter;
+				}
+
 				$requests    += $inventory->requests;
 				$synced       = $this->resources->sync($account->id, $inventory, $this->leases, $this->holder);
 				$discovery    = $synced ? CollectionState::Ok : CollectionState::Partial;
@@ -242,6 +249,11 @@ final class Collector {
 					count($wanted)
 				)
 			);
+		}
+
+		// A complete inventory can use the last request even when no metrics are due.
+		if ($discoveryWait > 0) {
+			$throttled = new CollectResult([], 0, $fit === [] ? null : ErrorClass::Throttled, $discoveryWait);
 		}
 
 		$result = $throttled ?? ($fit === [] ? new CollectResult([], 0) : $driver->collect($account, $credential, $fit));

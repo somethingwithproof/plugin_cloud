@@ -25,7 +25,8 @@ namespace Somethingwithproof\Cloud;
 final readonly class Inventory {
 	/**
 	 * @param list<CloudResource> $resources
+	 * @param int $retryAfter seconds to wait after a complete inventory uses the remaining share
 	 */
-	public function __construct(public array $resources, public int $requests) {
+	public function __construct(public array $resources, public int $requests, public int $retryAfter = 0) {
 	}
 }

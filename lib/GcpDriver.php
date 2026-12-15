@@ -287,7 +287,7 @@ final class GcpDriver implements ProviderDriver {
 				$query['pageToken'] = $pageToken;
 			}
 
-			$body = $this->getJson(
+			[$body] = $this->getJson(
 				self::COMPUTE_HOST,
 				'/compute/v1/projects/' . $project . '/aggregated/instances',
 				$query,
@@ -415,7 +415,7 @@ final class GcpDriver implements ProviderDriver {
 
 					try {
 						$sent++;
-						$body = $this->getJson(
+						[$body, $response] = $this->getJson(
 							self::MONITORING_HOST,
 							'/v3/projects/' . $project . '/timeSeries',
 							$query,
@@ -430,7 +430,7 @@ final class GcpDriver implements ProviderDriver {
 						break;
 					}
 
-					$partialError = self::classifyPartialFailure($body);
+					[$partialError, $stopped] = self::classifyPartialFailure($body);
 
 					if ($partialError !== null) {
 						$error = self::mergeError($error, $partialError);
@@ -501,6 +501,13 @@ final class GcpDriver implements ProviderDriver {
 								$latest[$matchedId] = [$ts, $num];
 							}
 						}
+					}
+
+					// Keep this page's valid points, but do not send another request after a throttle.
+					if ($stopped) {
+						$retryAfter = $this->retryAfter($response);
+
+						break;
 					}
 
 					$next = is_string($body['nextPageToken'] ?? null) ? trim($body['nextPageToken']) : '';
@@ -613,10 +620,11 @@ final class GcpDriver implements ProviderDriver {
 	 * fields so partial failures on HTTP 200 are reported alongside valid points.
 	 *
 	 * @param array<array-key, mixed> $body decoded ListTimeSeriesResponse JSON object
-	 * @return ErrorClass|null partial failure classification, or null when complete
+	 * @return array{?ErrorClass, bool} highest-priority error and whether any error indicated throttling
 	 */
-	private static function classifyPartialFailure(array $body): ?ErrorClass {
-		$partial = null;
+	private static function classifyPartialFailure(array $body): array {
+		$partial   = null;
+		$throttled = false;
 
 		if (is_array($body['executionErrors'] ?? null) && $body['executionErrors'] !== []) {
 			foreach ($body['executionErrors'] as $entry) {
@@ -627,7 +635,8 @@ final class GcpDriver implements ProviderDriver {
 					8       => ErrorClass::Throttled,
 					default => ErrorClass::Transient,
 				};
-				$partial = self::mergeError($partial, $class);
+				$partial   = self::mergeError($partial, $class);
+				$throttled = $throttled || $class === ErrorClass::Throttled;
 			}
 		}
 
@@ -635,7 +644,7 @@ final class GcpDriver implements ProviderDriver {
 			$partial = self::mergeError($partial, ErrorClass::Transient);
 		}
 
-		return $partial;
+		return [$partial, $throttled];
 	}
 
 	/**
@@ -709,7 +718,7 @@ final class GcpDriver implements ProviderDriver {
 
 	/**
 	 * @param array<string, string> $query
-	 * @return array<array-key, mixed>
+	 * @return array{array<array-key, mixed>, HttpResponse} decoded page and its response headers
 	 * @throws DriverError
 	 */
 	private function getJson(string $host, string $path, array $query, Secret $token): array {
@@ -755,7 +764,7 @@ final class GcpDriver implements ProviderDriver {
 			throw new DriverError(ErrorClass::Malformed, 'GCP response is not an object');
 		}
 
-		return $decoded;
+		return [$decoded, $response];
 	}
 
 	/**
