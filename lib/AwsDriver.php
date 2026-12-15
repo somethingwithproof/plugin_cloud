@@ -74,11 +74,6 @@ final class AwsDriver implements ProviderDriver {
 	private const MONTH         = 2592000;
 
 	/**
-	 * CloudWatch GetMetricData list price in USD per requested metric.
-	 */
-	private const PRICE_PER_GMD = 0.00001;
-
-	/**
 	 * Public Amazon CloudWatch pricing reference URL.
 	 */
 	private const PRICE_SOURCE  = 'https://aws.amazon.com/cloudwatch/pricing/';
@@ -576,22 +571,84 @@ final class AwsDriver implements ProviderDriver {
 	}
 
 	/**
-	 * CloudWatch GetMetricData charges $0.01 per 1,000 metrics requested with
-	 * no free tier, batched up to 500 metrics per call.
+	 * CloudWatch batches queries separately per region and bills each metric.
+	 *
+	 * @param list<MetricRequest> $requests
+	 * @param int                 $intervalSeconds collection frequency in seconds
+	 * @param Account|null        $account         supplies the default region for unprefixed IDs
 	 */
-	public function estimate(array $requests, int $intervalSeconds): UsageEstimate {
-		$count = count($requests);
+	public function estimate(array $requests, int $intervalSeconds, ?Account $account = null): UsageEstimate {
+		$defaultRegion = $account === null ? '' : ($this->regions($account)[0] ?? '');
+		$byRegion      = [];
 
-		if ($count === 0) {
-			return new UsageEstimate(0, 0, 0.0, self::PRICE_SOURCE, self::PRICE_CHECKED);
+		foreach ($requests as $request) {
+			$region            = self::metricRegion($request->providerId, $defaultRegion);
+			$byRegion[$region] = ($byRegion[$region] ?? 0) + 1;
 		}
 
-		$perCollection = (int) ceil($count / self::MAX_BATCH);
-		$collections   = self::MONTH / max(1, $intervalSeconds);
-		$perMonth      = (int) ceil($perCollection * $collections);
-		$monthlyCost   = round($count * $collections * self::PRICE_PER_GMD, 4);
+		$perCollection = 0;
+		$micros        = 0;
+
+		foreach ($byRegion as $region => $count) {
+			$perCollection += (int) ceil($count / self::MAX_BATCH);
+			$micros        += $count * self::priceMicros($region);
+		}
+
+		$perMonth    = (int) ceil($perCollection * self::MONTH / max(1, $intervalSeconds));
+		$monthlyCost = round(self::monthlyCost($micros, $intervalSeconds), 4);
 
 		return new UsageEstimate($perCollection, $perMonth, $monthlyCost, self::PRICE_SOURCE, self::PRICE_CHECKED);
+	}
+
+	/**
+	 * Count the series that fit in stored order before rounding the preview.
+	 * An average price can exceed the ceiling when expensive regions come first.
+	 *
+	 * @param list<MetricRequest> $requests
+	 */
+	public function affordablePrefix(Account $account, array $requests): int {
+		if ($account->monthlyCeiling === null) {
+			return count($requests);
+		}
+
+		$defaultRegion = $this->regions($account)[0] ?? '';
+		$micros        = 0;
+
+		foreach ($requests as $index => $request) {
+			$region  = self::metricRegion($request->providerId, $defaultRegion);
+			$micros += self::priceMicros($region);
+
+			if (self::monthlyCost($micros, $account->collectInterval) > $account->monthlyCeiling) {
+				return $index;
+			}
+		}
+
+		return count($requests);
+	}
+
+	/**
+	 * Discovery prefixes IDs with a region. An unprefixed ELB ID also contains slashes.
+	 */
+	private static function metricRegion(string $providerId, string $defaultRegion): string {
+		return preg_match('#^(' . self::REGION_RE . ')/#', $providerId, $matches) === 1 ? $matches[1] : $defaultRegion;
+	}
+
+	/**
+	 * GetMetricData list price in millionths of a dollar per metric (docs/research/cost-model.md).
+	 */
+	private static function priceMicros(string $region): int {
+		return match ($region) {
+			'sa-east-1'                      => 14,
+			'us-gov-east-1', 'us-gov-west-1' => 13,
+			default                          => 10,
+		};
+	}
+
+	/**
+	 * Convert the per-collection charge in millionths of a dollar to monthly USD.
+	 */
+	private static function monthlyCost(int $micros, int $intervalSeconds): float {
+		return ($micros * self::MONTH) / (1000000 * max(1, $intervalSeconds));
 	}
 
 	/**

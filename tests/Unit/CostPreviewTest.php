@@ -19,6 +19,7 @@
 
 
 use Somethingwithproof\Cloud\Account;
+use Somethingwithproof\Cloud\AwsDriver;
 use Somethingwithproof\Cloud\CostPreview;
 use Somethingwithproof\Cloud\DigitalOceanDriver;
 use Somethingwithproof\Cloud\Drivers;
@@ -83,6 +84,37 @@ function cloud_cost_view(): EstimateView {
 function cloud_cost_driver(): DigitalOceanDriver {
 	return new DigitalOceanDriver(new RefusingTransport(), new FixedClock(1_800_000_000));
 }
+
+it('previews unprefixed AWS resources in the same batch as the first configured region', function () {
+	$account = cloud_cost_account([
+		'provider'        => 'aws',
+		'scope'           => json_encode(['account_id' => '123456789012', 'regions' => 'sa-east-1,us-east-1']),
+		'monthly_ceiling' => 0.25,
+	]);
+	$clock   = new FixedClock(1_800_000_000);
+	$driver  = new AwsDriver(new RefusingTransport(), $clock);
+	$preview = new CostPreview(new ResourceRepository(false, $clock), new SeriesRepository(false));
+
+	$GLOBALS['__cloud_db_rows'] = [
+		'FROM plugin_cloud_series' => [
+			['resource_id' => 1, 'type' => AwsDriver::TYPE_ELB, 'provider_id' => 'app/example/0123456789abcdef', 'metric' => 'alb_req_ps'],
+			['resource_id' => 2, 'type' => AwsDriver::TYPE_EC2, 'provider_id' => 'sa-east-1/i-01234567', 'metric' => 'ec2_cpu_pct'],
+			['resource_id' => 3, 'type' => AwsDriver::TYPE_EC2, 'provider_id' => 'us-east-1/i-01234567', 'metric' => 'ec2_cpu_pct'],
+		],
+	];
+
+	try {
+		$requested = $preview->requested($account, $driver);
+		$collected = $preview->collected($account, $driver);
+
+		expect($requested->requestsPerCollection)->toBe(2)
+			->and($requested->monthlyCost)->toBe(0.3283)
+			->and($collected->requestsPerCollection)->toBe(1)
+			->and($collected->monthlyCost)->toBe(0.2419);
+	} finally {
+		$GLOBALS['__cloud_db_rows'] = [];
+	}
+});
 
 it('estimates each graph, everything, and what is collected now from the driver\'s request count', function () {
 	cloud_cost_world();

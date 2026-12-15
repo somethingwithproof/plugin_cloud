@@ -85,19 +85,24 @@ final class RequestBudget {
 			return [[], []];
 		}
 
-		$estimate = $driver->estimate($wanted, $account->collectInterval);
-		$fit      = count($wanted);
-		$perRun   = self::perRun($account);
-
-		// Requests per series, so a provider that batches series counts right.
-		$cost = max(1, $estimate->requestsPerCollection) / count($wanted);
+		$fit    = count($wanted);
+		$perRun = self::perRun($account);
 
 		if ($perRun !== null) {
-			$fit = min($fit, (int) floor(max(0, $perRun - $spent) / $cost));
+			// Requests per series, so a provider that batches series counts right.
+			$estimate = $driver->estimate($wanted, $account->collectInterval);
+			$cost     = max(1, $estimate->requestsPerCollection) / count($wanted);
+			$fit      = min($fit, (int) floor(max(0, $perRun - $spent) / $cost));
 		}
 
-		if ($account->monthlyCeiling !== null && $estimate->monthlyCost > $account->monthlyCeiling) {
-			$fit = min($fit, (int) floor(count($wanted) * $account->monthlyCeiling / $estimate->monthlyCost));
+		if ($driver instanceof AwsDriver) {
+			$fit = min($fit, $driver->affordablePrefix($account, $wanted));
+		} elseif ($account->monthlyCeiling !== null) {
+			$estimate ??= $driver->estimate($wanted, $account->collectInterval);
+
+			if ($estimate->monthlyCost > $account->monthlyCeiling) {
+				$fit = min($fit, (int) floor(count($wanted) * $account->monthlyCeiling / $estimate->monthlyCost));
+			}
 		}
 
 		return [array_slice($wanted, 0, $fit), array_slice($wanted, $fit)];
