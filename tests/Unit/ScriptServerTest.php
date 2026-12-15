@@ -143,6 +143,28 @@ it('keeps age numeric: since the newest value, or since discovery without one', 
 	expect(cloud_ss()->run(7, 'droplet', 'get', 'do_age', '3164444'))->toBe('5000');
 });
 
+it('keeps a skewed datapoint from masking stale collection', function () {
+	cloud_ss_world([cloud_ss_obs('do_cpu_pct', 12.5, -121), cloud_ss_obs('do_bw_pub_in', 2.0, 1300)]);
+
+	expect(cloud_ss()->run(7, 'droplet', 'get', 'do_cpu_pct', '3164444'))->toBe('U')
+		->and(cloud_ss()->run(7, 'droplet', 'get', 'do_age', '3164444'))->toBe('1300')
+		->and(cloud_ss()->run(7, 'droplet', 'query', 'do_age'))->toBe("3164444!1300\n");
+});
+
+it('ages from discovery until the only datapoint is within the clock skew allowance', function (
+	int $age,
+	string $value,
+	string $expectedAge
+) {
+	cloud_ss_world([cloud_ss_obs('do_cpu_pct', 12.5, $age)]);
+
+	expect(cloud_ss()->run(7, 'droplet', 'get', 'do_cpu_pct', '3164444'))->toBe($value)
+		->and(cloud_ss()->run(7, 'droplet', 'get', 'do_age', '3164444'))->toBe($expectedAge);
+})->with([
+	[-121, 'U', '5000'],
+	[-120, '12.5', '0'],
+]);
+
 it('ages a series skipped for budget from the datapoint it kept, not from discovery', function () {
 	cloud_ss_world([cloud_ss_obs('do_cpu_pct', 12.5, 60, 'budget')]);
 
