@@ -57,6 +57,17 @@ final readonly class AccountHealth {
 	}
 
 	/**
+	 * Use Doctor's three-interval grace period for the collector heartbeat.
+	 * A missing report or a clock ahead of this poller cannot establish health.
+	 */
+	public function isStale(int $now, int $collectInterval): bool {
+		return $this->collection === CollectionState::Never
+			|| $this->runStarted <= 0
+			|| $this->runStarted > $now
+			|| $now - $this->runStarted > 3 * $collectInterval;
+	}
+
+	/**
 	 * @param array<array-key, mixed> $row
 	 */
 	public static function fromRow(array $row): ?self {

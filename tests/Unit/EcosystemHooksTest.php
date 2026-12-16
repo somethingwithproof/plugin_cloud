@@ -25,7 +25,11 @@ use Somethingwithproof\Cloud\CredentialError;
 use Somethingwithproof\Cloud\DoctorChecks;
 use Somethingwithproof\Cloud\Drivers;
 use Somethingwithproof\Cloud\FixedClock;
+use Somethingwithproof\Cloud\FreshnessEvaluator;
+use Somethingwithproof\Cloud\HealthPage;
 use Somethingwithproof\Cloud\HealthRepository;
+use Somethingwithproof\Cloud\HealthWarnings;
+use Somethingwithproof\Cloud\ObservationRepository;
 use Somethingwithproof\Cloud\RealmRepository;
 use Somethingwithproof\Cloud\ResourceRepository;
 use Somethingwithproof\Cloud\Schema;
@@ -254,6 +258,57 @@ it('runs all five Doctor diagnostic checks across healthy and degraded states us
 		->and($degraded->checkAccountHealth()['status'])->toBe('warn')
 		->and($degraded->checkIntervals()['status'])->toBe('warn');
 });
+
+it('keeps Cloud Health and Doctor from reporting a stale remote collector as healthy (REQ-REMOTE-011)', function (?int $age, string $label, string $status) {
+	$clock = new FixedClock(1731542400);
+	$GLOBALS['__cloud_db_rows'] = [
+		'FROM plugin_cloud_account ORDER BY name' => [[
+			'id'                => 7,
+			'provider'          => 'aws',
+			'name'              => 'remote',
+			'poller_id'         => 2,
+			'credential_source' => 'instance',
+			'collect_interval'  => 300,
+			'admin_state'       => 'enabled',
+		]],
+		'FROM plugin_cloud_health' => $age === null ? [] : [[
+			'account_id'  => 7,
+			'run_started' => $clock->now() - $age,
+			'collection'  => 'ok',
+		]],
+	];
+
+	$accounts = new AccountRepository(false, $clock);
+	$health   = new HealthRepository(false);
+	$doctor   = new DoctorChecks(
+		new Schema(false), Settings::fromRow([]), $accounts, $health, Drivers::production(), $clock, 300,
+		static function (string $path): void {
+		}
+	);
+	$page = new HealthPage(
+		$health, new ResourceRepository(false, $clock), new ObservationRepository(false),
+		new FreshnessEvaluator($clock), HealthWarnings::production(), $clock
+	);
+	$account = $accounts->all()[0];
+	$check   = $doctor->checkAccountHealth();
+
+	expect($check['status'])->toBe($status)
+		->and($check['details']['stale'])->toBe($status === 'warn' ? ['remote'] : [])
+		->and($page->row($account)[1])->toBe($label);
+
+	$GLOBALS['__cloud_db_rows']['FROM plugin_cloud_health'] = [[
+		'account_id'  => 7,
+		'run_started' => $clock->now(),
+		'collection'  => 'ok',
+	]];
+	expect($doctor->checkAccountHealth()['status'])->toBe('ok')
+		->and($page->row($account)[1])->toBe('ok');
+})->with([
+	'no report'           => [null, 'Unknown or stale', 'warn'],
+	'future start'        => [-1, 'Unknown or stale', 'warn'],
+	'exactly three polls' => [900, 'ok', 'ok'],
+	'missed polls'        => [901, 'Unknown or stale', 'warn'],
+]);
 
 it('wires canonical ecosystem registration hooks in setup.php cleanly', function () {
 	$checks    = cloud_doctor_register_checks(['mode' => 'run', 'plugin' => 'cloud']);

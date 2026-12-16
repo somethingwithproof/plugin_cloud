@@ -22,6 +22,12 @@ Both commands should exit successfully. Expect `No cloud accounts found.` from t
 
 If accounts appear, check which Cacti database you are using. By default, uninstalling Cloud retains the plugin tables. A reinstall can show previous accounts.
 
+## Check an enabled account
+
+Open **Management > Cloud Health** and check **Last Run**. With a five-minute collection interval, a successful report stays current for up to 15 minutes. After that, **Collection** shows **Unknown or stale** and Doctor warns about the account. A missing report or a start time in the future also triggers a warning. Failed runs and provider retry delays keep their own diagnostics.
+
+Check the assigned poller’s schedule and clock. For a remote poller, compare its local report with the one visible on the main server. A stale report alone cannot identify a network outage. After a successful collection, verify that the run time advances and the warning clears.
+
 ## Before a provider pilot
 
 Review the [credential sources by provider](../README.md#supported-providers) and [installation settings](../README.md#install-and-configure). Preserve any existing vault key. Only create a key for a new vault.
