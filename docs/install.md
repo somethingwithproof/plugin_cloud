@@ -28,6 +28,12 @@ Open **Management > Cloud Health** and check **Last Run**. With a five-minute co
 
 Check the assigned poller’s schedule and clock. For a remote poller, compare its local report with the one visible on the main server. A stale report alone cannot identify a network outage. After a successful collection, verify that the run time advances and the warning clears.
 
+### After a backward clock correction
+
+Check the last collection and discovery times separately. If the last start is more than one collection interval ahead of the poller clock, the next eligible run can collect again. Discovery uses its own interval. A live lease or a provider retry deadline can still delay recovery. Leave both in place.
+
+The offline collector test uses five-minute collection and hourly discovery. A 300-second correction deferred collection. At 301 seconds the fixture collected the mapped metric without rediscovering. At 3,601 seconds it also refreshed inventory. Repeating the run immediately issued no further requests.
+
 ## Before a provider pilot
 
 Review the [credential sources by provider](../README.md#supported-providers) and [installation settings](../README.md#install-and-configure). Preserve any existing vault key. Only create a key for a new vault.

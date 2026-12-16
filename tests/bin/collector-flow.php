@@ -358,6 +358,11 @@ $result['discovery_wait'] = [
 	$health->retryAt - $flow_clock->now(),
 ];
 
+// A clock correction must not override an outstanding provider retry deadline.
+$before = FlowDriver::$discoveries;
+flow_collector(new FixedClock($flow_clock->now() - 7200), 'paused')->run(3, 240);
+$result['clock_paused'] = FlowDriver::$discoveries === $before;
+
 // With mapped series, preserve discovery but stop before reading any metrics.
 FlowDriver::$collected = array();
 $flow_clock->advance(3700);
@@ -369,6 +374,54 @@ $result['discovery_stop'] = [
 	$health->retryAt - $flow_clock->now(),
 	$flow_b1(),
 ];
+
+// Poller 2 has an independent account and a mapped metric. Move the clock
+// back without changing the provider's datapoint timestamp.
+FlowDriver::$discoveryWait = 0;
+FlowDriver::$present       = array('r1');
+FlowDriver::$order         = array();
+FlowDriver::$collected     = array();
+flow_collector($flow_clock, 'remote-initial')->run(2, 240);
+db_execute_prepared(
+	"INSERT INTO plugin_cloud_series (local_data_id, account_id, resource_id, metric)
+		SELECT 900001, account_id, id, 'remote_cpu' FROM plugin_cloud_resource WHERE account_id = ? AND provider_id = 'r1'",
+	array($remote)
+);
+
+$flow_clock->advance(-300);
+flow_collector($flow_clock, 'remote-boundary')->run(2, 240);
+$result['clock_boundary'] = FlowDriver::$collected;
+$flow_clock->advance(-1);
+flow_collector($flow_clock, 'remote-recover')->run(2, 240);
+$result['clock_metrics'] = [FlowDriver::$collected, FlowDriver::$order];
+
+// A larger correction also makes the last discovery time unreliable.
+// Repeating the run at the same time must not duplicate either request.
+$flow_clock->advance(-3300);
+flow_collector($flow_clock, 'remote-discover')->run(2, 240);
+flow_collector($flow_clock, 'remote-repeat')->run(2, 240);
+$health = (new HealthRepository(false))->find($remote);
+$result['clock_recovery'] = [
+	FlowDriver::$collected, FlowDriver::$order,
+	$health->runStarted === $flow_clock->now(), $health->discoveredAt === $flow_clock->now(),
+];
+
+// A released lease from before the correction must not keep its account
+// behind an account that uses the entire time budget on each poll.
+$late   = flow_account('Late', 2, 'enabled');
+$leases = new LeaseRepository(false, $flow_clock);
+$flow_clock->advance(10800);
+if (!$leases->acquire($late, 'before-correction', 240)) {
+	throw new RuntimeException('Could not seed the past lease attempt');
+}
+
+$leases->release($late, 'before-correction');
+$flow_clock->advance(-7200);
+FlowDriver::$clock = $flow_clock;
+FlowDriver::$tick  = 100;
+FlowDriver::$order = array();
+flow_collector($flow_clock, 'after-correction')->run(2, 100);
+$result['clock_order'] = FlowDriver::$order;
 
 db_execute('DELETE FROM data_template_data WHERE local_data_id IN (900001, 900002)');
 unlink($flow_dir . '/token');

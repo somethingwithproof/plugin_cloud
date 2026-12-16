@@ -317,7 +317,12 @@ it('collects only what is due, owned, enabled, mapped, and leased', function () 
 		->and($r['during_retry'])->toBe([])
 		->and($r['after_retry'])->toBe(['b1/m_a', 'b1/m_b'])
 		->and($r['discovery_wait'])->toBe(['ok', 'ok', 0, 900])
-		->and($r['discovery_stop'])->toBe(['ok', 'throttled', 900, []]);
+		->and($r['discovery_stop'])->toBe(['ok', 'throttled', 900, []])
+		->and($r['clock_paused'])->toBeTrue()
+		->and($r['clock_boundary'])->toBe([])
+		->and($r['clock_metrics'])->toBe([['r1/remote_cpu'], ['Remote']])
+		->and($r['clock_recovery'])->toBe([['r1/remote_cpu', 'r1/remote_cpu'], ['Remote', 'Remote'], true, true])
+		->and($r['clock_order'])->toBe(['Late']);
 });
 
 it('honours keep tables on uninstall when the runtime is refused', function () {
