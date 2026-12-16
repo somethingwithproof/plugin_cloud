@@ -101,6 +101,14 @@ function cloud_az_driver(Account $account, Closure $answer): array {
 	return [new AzureDriver($guard, new FixedClock(CLOUD_AZ_NOW)), $inner];
 }
 
+it('preserves the one-day Azure identity token limit for callers supplying a timestamp', function () {
+	$http = $this->createStub(HttpTransport::class);
+	$http->method('send')->willReturn(new HttpResponse(200, [], '{"access_token":"sample","expires_in":90000}'));
+
+	$result = AzureAuth::acquireManagedIdentityToken($http, AzureAuth::ARM_RESOURCE, CLOUD_AZ_NOW);
+	expect($result['expiresAt'])->toBe(CLOUD_AZ_NOW + 86400);
+});
+
 it('preserves the token throttle delay without sending Azure metrics requests', function (
 	int $status,
 	string $delay,
@@ -123,6 +131,7 @@ it('preserves the token throttle delay without sending Azure metrics requests', 
 })->with([
 	'seconds'         => [429, '900', ErrorClass::Throttled, 900],
 	'bounded wait'    => [529, '86400', ErrorClass::Throttled, 3600],
+	'invalid request' => [400, '900', ErrorClass::Auth, 0],
 	'not a throttle'  => [403, '900', ErrorClass::Permission, 0],
 ]);
 

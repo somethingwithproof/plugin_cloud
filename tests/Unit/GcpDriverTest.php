@@ -118,6 +118,29 @@ it('passes a metadata token throttle deadline to discovery without listing insta
 		->and($http->sent[0]->url)->toBe(GcpAuth::METADATA_URL);
 });
 
+it('does not apply Azure throttling rules to Google metadata errors', function () {
+	$account = cloud_gcp_account(['credential_source' => 'instance']);
+	[$driver] = cloud_gcp_driver($account, static fn () => new HttpResponse(529, ['retry-after' => '900'], '{}'));
+
+	expect(fn () => $driver->discover($account, new Secret('')))->toThrow(function (DriverError $error) {
+		expect($error->errorClass)->toBe(ErrorClass::Transient)
+			->and($error->retryAfter)->toBe(0);
+	});
+});
+
+it('caps metadata token expiry at one hour from the request even after a slow response', function () {
+	$clock = new FixedClock(CLOUD_GCP_NOW);
+	$http  = $this->createStub(HttpTransport::class);
+	$http->method('send')->willReturnCallback(static function () use ($clock): HttpResponse {
+		$clock->advance(12);
+
+		return new HttpResponse(200, [], '{"access_token":"sample","expires_in":90000}');
+	});
+
+	$result = GcpAuth::fetchMetadataToken($http, $clock->now(), $clock);
+	expect($result['expiresAt'])->toBe(CLOUD_GCP_NOW + 3600);
+});
+
 it('builds and verifies RS256 service-account JWT assertions with ext-openssl', function () {
 	$pair = cloud_gcp_keypair();
 	$jwt  = GcpAuth::buildJwt(

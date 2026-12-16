@@ -335,22 +335,7 @@ final class DigitalOceanDriver implements ProviderDriver {
 			throw DriverError::fromTransport($e);
 		}
 
-		$class = match (true) {
-			$response->status === 200 => null,
-			$response->status === 401 => ErrorClass::Auth,
-			$response->status === 403 => ErrorClass::Permission,
-			$response->status === 429 => ErrorClass::Throttled,
-			$response->status >= 500  => ErrorClass::Transient,
-			default                   => ErrorClass::Malformed,
-		};
-
-		if ($class !== null) {
-			throw new DriverError(
-				$class,
-				'HTTP ' . $response->status,
-				$class === ErrorClass::Throttled ? $response->retryAfter($this->clock->now()) : 0
-			);
-		}
+		DriverError::checkHttpStatus($response, $this->clock);
 
 		$this->checkShare($response);
 
