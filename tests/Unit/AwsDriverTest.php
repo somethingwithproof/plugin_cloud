@@ -267,6 +267,53 @@ it('batches CloudWatch GetMetricData up to 500 queries per call and converts Sum
 		->and($result->observations[0]->value)->toBe(20.0);
 });
 
+it('keeps each CloudWatch value paired with its provider timestamp', function (string $timestamp, string $value) {
+	$account = cloud_aws_account();
+	[$driver] = cloud_aws_driver($account, static fn () => new HttpResponse(200, [],
+		'<GetMetricDataResponse><GetMetricDataResult><MetricDataResults><member><Id>m1</Id><StatusCode>Complete</StatusCode>'
+		. '<Timestamps><member>' . $timestamp . '</member><member>2024-11-13T23:50:00Z</member></Timestamps>'
+		. '<Values><member>' . $value . '</member><member>12.5</member></Values>'
+		. '</member></MetricDataResults></GetMetricDataResult></GetMetricDataResponse>'));
+
+	$result = $driver->collect($account, cloud_aws_cred(), [
+		new MetricRequest(1, AwsDriver::TYPE_EC2, 'us-east-1/i-0123456789abcdef0', 'ec2_cpu_pct'),
+	]);
+
+	expect($result->observations)->toHaveCount(1)
+		->and($result->observations[0]->value)->toBe(12.5)
+		->and($result->observations[0]->observedAt)->toBe(CLOUD_AWS_NOW - 600)
+		->and($result->error)->toBe(ErrorClass::Malformed);
+})->with([
+	'invalid timestamp' => ['not-a-timestamp', '99'],
+	'invalid value'     => ['2024-11-13T23:55:00Z', 'NaN'],
+	'overflow'          => ['2024-11-13T23:55:00Z', '1e999'],
+]);
+
+it('discards mismatched CloudWatch arrays and keeps complete pairs on the next page', function () {
+	$account = cloud_aws_account();
+	[$driver, $http] = cloud_aws_driver($account, static function (HttpRequest $request): HttpResponse {
+		$first = !str_contains($request->body ?? '', 'NextToken=');
+
+		return new HttpResponse(200, [], '<GetMetricDataResponse><GetMetricDataResult><MetricDataResults><member><Id>m1</Id>'
+			. ($first
+				? '<StatusCode>PartialData</StatusCode><Timestamps><member>2024-11-13T23:55:00Z</member></Timestamps><Values><member>99</member><member>42</member></Values>'
+				: '<StatusCode>Complete</StatusCode><Timestamps><member>2024-11-13T23:50:00Z</member></Timestamps><Values><member>12.5</member></Values>')
+			. '</member></MetricDataResults>' . ($first ? '<NextToken>page2</NextToken>' : '')
+			. '</GetMetricDataResult></GetMetricDataResponse>');
+	});
+
+	$result = $driver->collect($account, cloud_aws_cred(), [
+		new MetricRequest(1, AwsDriver::TYPE_EC2, 'us-east-1/i-0123456789abcdef0', 'ec2_cpu_pct'),
+	]);
+
+	expect($result->requests)->toBe(2)
+		->and($http->sent[1]->body)->toContain('NextToken=page2')
+		->and($result->observations)->toHaveCount(1)
+		->and($result->observations[0]->value)->toBe(12.5)
+		->and($result->observations[0]->observedAt)->toBe(CLOUD_AWS_NOW - 600)
+		->and($result->error)->toBe(ErrorClass::Malformed);
+});
+
 it('supports STS AssumeRole and IMDSv2 for Instance accounts, and verifies caller account ID', function () {
 	$stsAccount = cloud_aws_account();
 	[$stsDriver, $stsHttp] = cloud_aws_driver($stsAccount, static function (HttpRequest $req): HttpResponse {

@@ -501,40 +501,34 @@ final class AwsDriver implements ProviderDriver {
 								continue;
 							}
 
-							$timestamps = [];
-							$values     = [];
+							// Keep positions intact until both halves of each datapoint are validated.
+							$timestamps = iterator_to_array($member->Timestamps->member ?? [], false);
+							$values     = iterator_to_array($member->Values->member ?? [], false);
 
-							if (isset($member->Timestamps->member)) {
-								foreach ($member->Timestamps->member as $ts) {
-									$rawTs = trim((string) $ts);
+							if (count($timestamps) !== count($values)) {
+								$error ??= ErrorClass::Malformed;
 
-									if (!array_key_exists($rawTs, $tsCache)) {
-										$tsCache[$rawTs] = strtotime($rawTs);
-									}
-
-									$parsed = $tsCache[$rawTs];
-
-									if ($parsed !== false) {
-										$timestamps[] = $parsed;
-									}
-								}
+								continue;
 							}
 
-							if (isset($member->Values->member)) {
-								foreach ($member->Values->member as $val) {
-									$raw = trim((string) $val);
+							foreach ($timestamps as $i => $ts) {
+								$rawTs = trim((string) $ts);
+								$raw   = trim((string) $values[$i]);
 
-									if (is_numeric($raw) && is_finite((float) $raw)) {
-										$values[] = (float) $raw;
-									}
+								if (!array_key_exists($rawTs, $tsCache)) {
+									$tsCache[$rawTs] = strtotime($rawTs);
 								}
-							}
 
-							$count = min(count($timestamps), count($values));
+								$parsed = $tsCache[$rawTs];
 
-							for ($i = 0; $i < $count; $i++) {
-								if (!isset($latest[$id]) || $timestamps[$i] > $latest[$id][0]) {
-									$latest[$id] = [$timestamps[$i], $values[$i]];
+								if ($parsed === false || !is_numeric($raw) || !is_finite((float) $raw)) {
+									$error ??= ErrorClass::Malformed;
+
+									continue;
+								}
+
+								if (!isset($latest[$id]) || $parsed > $latest[$id][0]) {
+									$latest[$id] = [$parsed, (float) $raw];
 								}
 							}
 						}
