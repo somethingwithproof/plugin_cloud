@@ -199,7 +199,7 @@ it('enforces a strict read-only AWS operation allowlist', function () {
 		->toThrow(\Somethingwithproof\Cloud\TransportError::class);
 });
 
-it('discovers EC2, RDS, and ELB resources across regions with pagination', function () {
+it('discovers EC2, RDS, and ELB resources and skips terminated instances', function () {
 	$account = cloud_aws_account();
 
 	[$driver, $http] = cloud_aws_driver($account, static function (HttpRequest $req): HttpResponse {
@@ -238,6 +238,47 @@ it('discovers EC2, RDS, and ELB resources across regions with pagination', funct
 		->and($inventory->resources[2]->type)->toBe(AwsDriver::TYPE_ELB)
 		->and($inventory->resources[2]->providerId)->toBe('us-east-1/app/web-alb/0123456789abcdef')
 		->and(count($http->sent))->toBe(3);
+});
+
+it('pages each configured AWS region once in first-seen order', function () {
+	$account = cloud_aws_account([
+		'scope' => json_encode(['account_id' => '123456789012', 'regions' => 'us-west-2,us-east-1,us-west-2']),
+	]);
+	[$driver, $http] = cloud_aws_driver($account, static function (HttpRequest $req): HttpResponse {
+		parse_str($req->body, $params);
+		$region = explode('.', parse_url($req->url, PHP_URL_HOST))[1];
+		$marker = $params['Marker'] ?? null;
+
+		if ($params['Action'] === 'DescribeInstances') {
+			return new HttpResponse(200, [], '<DescribeInstancesResponse><reservationSet/></DescribeInstancesResponse>');
+		}
+
+		if ($params['Action'] === 'DescribeDBInstances') {
+			$page = $marker === null ? "<Marker>db-$region</Marker>" : '';
+			$id   = $marker === null ? 'primary' : 'replica';
+
+			return new HttpResponse(200, [], '<DescribeDBInstancesResponse><DescribeDBInstancesResult><DBInstances>'
+				. "<DBInstance><DBInstanceIdentifier>$id</DBInstanceIdentifier></DBInstance>"
+				. "</DBInstances>$page</DescribeDBInstancesResult></DescribeDBInstancesResponse>");
+		}
+
+		$page = $marker === null ? "<NextMarker>lb-$region</NextMarker>" : '';
+
+		return new HttpResponse(200, [], '<DescribeLoadBalancersResponse><DescribeLoadBalancersResult>'
+			. "<LoadBalancers/>$page</DescribeLoadBalancersResult></DescribeLoadBalancersResponse>");
+	});
+
+	$inventory = $driver->discover($account, cloud_aws_cred());
+
+	expect($inventory->requests)->toBe(10)
+		->and($http->sent)->toHaveCount(10)
+		->and(array_column($inventory->resources, 'providerId'))->toBe([
+			'us-west-2/primary', 'us-west-2/replica', 'us-east-1/primary', 'us-east-1/replica',
+		])
+		->and($http->sent[2]->body)->toContain('Marker=db-us-west-2')
+		->and($http->sent[4]->body)->toContain('Marker=lb-us-west-2')
+		->and($http->sent[7]->body)->toContain('Marker=db-us-east-1')
+		->and($http->sent[9]->body)->toContain('Marker=lb-us-east-1');
 });
 
 it('rejects incomplete AWS inventory responses after a successful region', function (string $service, string $body) {

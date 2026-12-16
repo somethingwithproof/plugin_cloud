@@ -650,7 +650,10 @@ final class AwsDriver implements ProviderDriver {
 			return [];
 		}
 
-		return array_values(array_filter(explode(',', $raw), static fn (string $r): bool => $r !== ''));
+		// Keep the first region as the default without repeating discovery.
+		$regions = array_filter(explode(',', $raw), static fn (string $r): bool => $r !== '');
+
+		return array_values(array_unique($regions));
 	}
 
 	/**
