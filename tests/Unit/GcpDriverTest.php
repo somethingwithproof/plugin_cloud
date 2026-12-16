@@ -29,6 +29,7 @@ use Somethingwithproof\Cloud\HttpResponse;
 use Somethingwithproof\Cloud\HttpTransport;
 use Somethingwithproof\Cloud\MetricRequest;
 use Somethingwithproof\Cloud\OutboundPolicy;
+use Somethingwithproof\Cloud\RequestBudget;
 use Somethingwithproof\Cloud\Secret;
 use Somethingwithproof\Cloud\TransportError;
 use Somethingwithproof\Cloud\VerifyStatus;
@@ -282,6 +283,29 @@ it('discovers GCE instances, collects Cloud Monitoring time series, and supports
 		->and($estimate->requestsPerMonth)->toBe(2 * 8640)
 		->and($estimate->monthlyCost)->toBeGreaterThan(0.0);
 });
+
+it('applies the Google Cloud ceiling before rounding the monthly preview', function (
+	int $interval, int $count, ?float $ceiling, float $preview, int $allowed
+) {
+	$account = cloud_gcp_account(['collect_interval' => $interval, 'monthly_ceiling' => $ceiling]);
+	[$driver] = cloud_gcp_driver($account, static fn () => throw new LogicException('Unexpected provider call'));
+	$wanted = [];
+
+	for ($i = 1; $i <= $count; $i++) {
+		$wanted[] = new MetricRequest($i, GcpDriver::TYPE_INSTANCE, (string) (1000 + $i), 'gce_cpu_pct');
+	}
+
+	expect($driver->estimate($wanted, $interval)->monthlyCost)->toBe($preview)
+		->and(RequestBudget::split($account, $driver, $wanted, 0))
+		->toBe([array_slice($wanted, 0, $allowed), array_slice($wanted, $allowed)]);
+})->with([
+	// Each daily series returns 30 samples a month at $0.50 per million.
+	'zero ceiling with a rounded zero preview' => [86400, 1, 0.0, 0.0, 0],
+	'one cent buys 666 daily series'           => [86400, 669, 0.01, 0.01, 666],
+	'rounded up preview at an exact limit'     => [300, 3, 0.01296, 0.013, 3],
+	'exact limit for the first two'            => [300, 3, 0.00864, 0.013, 2],
+	'no ceiling'                               => [300, 3, null, 0.013, 3],
+]);
 
 it('rejects incomplete GCE inventory pages after a valid zone', function (string $lastPage, ErrorClass $expected) {
 	$account = cloud_gcp_account(['credential_source' => 'instance']);

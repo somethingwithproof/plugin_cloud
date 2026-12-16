@@ -66,9 +66,9 @@ final class GcpDriver implements ProviderDriver {
 	private const MONTH          = 2592000;
 
 	/**
-	 * List price in USD per returned Cloud Monitoring time series.
+	 * Returned Cloud Monitoring time series per dollar at list price.
 	 */
-	private const PRICE_PER_TS   = 0.0000005;
+	private const SERIES_PER_DOLLAR = 2_000_000;
 
 	/**
 	 * Public Google Cloud Observability pricing reference URL.
@@ -671,9 +671,37 @@ final class GcpDriver implements ProviderDriver {
 
 		$collections = self::MONTH / max(1, $intervalSeconds);
 		$perMonth    = (int) ceil($perCollection * $collections);
-		$monthlyCost = round($seriesCount * $collections * self::PRICE_PER_TS, 4);
+		$monthlyCost = round(self::monthlyCost($seriesCount, $intervalSeconds), 4);
 
 		return new UsageEstimate($perCollection, $perMonth, $monthlyCost, self::PRICE_SOURCE, self::PRICE_CHECKED);
+	}
+
+	/**
+	 * A daily series costs less than the preview's smallest display unit.
+	 *
+	 * @param list<MetricRequest> $requests
+	 */
+	public function affordablePrefix(Account $account, array $requests): int {
+		$count = count($requests);
+
+		if ($account->monthlyCeiling === null) {
+			return $count;
+		}
+
+		for ($series = 1; $series <= $count; $series++) {
+			if (self::monthlyCost($series, $account->collectInterval) > $account->monthlyCeiling) {
+				return $series - 1;
+			}
+		}
+
+		return $count;
+	}
+
+	/**
+	 * Divide once so rounding an intermediate rate cannot exclude an exact fit.
+	 */
+	private static function monthlyCost(int $series, int $intervalSeconds): float {
+		return ($series * self::MONTH) / (self::SERIES_PER_DOLLAR * max(1, $intervalSeconds));
 	}
 
 	/**
