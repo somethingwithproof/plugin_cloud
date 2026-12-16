@@ -240,6 +240,57 @@ it('discovers EC2, RDS, and ELB resources across regions with pagination', funct
 		->and(count($http->sent))->toBe(3);
 });
 
+it('rejects incomplete AWS inventory responses after a successful region', function (string $service, string $body) {
+	$account = cloud_aws_account(['scope' => json_encode(['account_id' => '123456789012', 'regions' => 'us-east-1,us-west-2'])]);
+	[$driver] = cloud_aws_driver($account, static function (HttpRequest $req) use ($service, $body): HttpResponse {
+		$host = parse_url($req->url, PHP_URL_HOST);
+		if ($host === $service . '.us-west-2.amazonaws.com') {
+			return new HttpResponse(200, [], $body);
+		}
+
+		return new HttpResponse(200, [], match (explode('.', $host)[0]) {
+			'ec2' => '<DescribeInstancesResponse><reservationSet><item><instancesSet><item><instanceId>i-01234567</instanceId></item></instancesSet></item></reservationSet></DescribeInstancesResponse>',
+			'rds' => '<DescribeDBInstancesResponse><DescribeDBInstancesResult><DBInstances/></DescribeDBInstancesResult></DescribeDBInstancesResponse>',
+			'elasticloadbalancing' => '<DescribeLoadBalancersResponse><DescribeLoadBalancersResult><LoadBalancers/></DescribeLoadBalancersResult></DescribeLoadBalancersResponse>',
+		});
+	});
+
+	expect(fn () => $driver->discover($account, cloud_aws_cred()))->toThrow(function (DriverError $error) {
+		expect($error->errorClass)->toBe(ErrorClass::Malformed);
+	});
+})->with([
+	'unexpected EC2 response' => ['ec2', '<Unexpected/>'],
+	'invalid EC2 token'       => ['ec2', '<DescribeInstancesResponse><reservationSet/><nextToken><invalid/></nextToken></DescribeInstancesResponse>'],
+	'missing instance list'   => ['ec2', '<DescribeInstancesResponse><reservationSet><item/></reservationSet></DescribeInstancesResponse>'],
+	'missing instance ID'     => ['ec2', '<DescribeInstancesResponse><reservationSet><item><instancesSet><item/></instancesSet></item></reservationSet></DescribeInstancesResponse>'],
+	'missing RDS result'      => ['rds', '<DescribeDBInstancesResponse/>'],
+	'invalid RDS marker'      => ['rds', '<DescribeDBInstancesResponse><DescribeDBInstancesResult><DBInstances/><Marker><bad/></Marker></DescribeDBInstancesResult></DescribeDBInstancesResponse>'],
+	'invalid RDS list'        => ['rds', '<DescribeDBInstancesResponse><DescribeDBInstancesResult><DBInstances><bad/></DBInstances></DescribeDBInstancesResult></DescribeDBInstancesResponse>'],
+	'missing ELB result'      => ['elasticloadbalancing', '<DescribeLoadBalancersResponse/>'],
+	'invalid ELB marker'      => ['elasticloadbalancing', '<DescribeLoadBalancersResponse><DescribeLoadBalancersResult><LoadBalancers/><NextMarker/><NextMarker/></DescribeLoadBalancersResult></DescribeLoadBalancersResponse>'],
+	'missing ELB ARN'         => ['elasticloadbalancing', '<DescribeLoadBalancersResponse><DescribeLoadBalancersResult><LoadBalancers><member/></LoadBalancers></DescribeLoadBalancersResult></DescribeLoadBalancersResponse>'],
+]);
+
+it('accepts empty AWS inventories and follows EC2 continuation tokens', function () {
+	$account = cloud_aws_account();
+	[$driver, $http] = cloud_aws_driver($account, static function (HttpRequest $req): HttpResponse {
+		parse_str($req->body, $params);
+
+		return new HttpResponse(200, [], match ($params['Action']) {
+			'DescribeInstances' => '<DescribeInstancesResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><reservationSet/>'
+				. (isset($params['NextToken']) ? '' : '<nextToken>next</nextToken>') . '</DescribeInstancesResponse>',
+			'DescribeDBInstances' => '<DescribeDBInstancesResponse><DescribeDBInstancesResult><DBInstances/></DescribeDBInstancesResult></DescribeDBInstancesResponse>',
+			'DescribeLoadBalancers' => '<DescribeLoadBalancersResponse><DescribeLoadBalancersResult><LoadBalancers/></DescribeLoadBalancersResult></DescribeLoadBalancersResponse>',
+		});
+	});
+
+	$inventory = $driver->discover($account, cloud_aws_cred());
+
+	expect($inventory->resources)->toBe([])
+		->and($inventory->requests)->toBe(4)
+		->and($http->sent[1]->body)->toContain('NextToken=next');
+});
+
 it('batches CloudWatch GetMetricData up to 500 queries per call and converts Sum rates', function () {
 	$account = cloud_aws_account();
 	$batches = [];

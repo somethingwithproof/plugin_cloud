@@ -283,6 +283,67 @@ it('discovers GCE instances, collects Cloud Monitoring time series, and supports
 		->and($estimate->monthlyCost)->toBeGreaterThan(0.0);
 });
 
+it('rejects incomplete GCE inventory pages after a valid zone', function (string $lastPage, ErrorClass $expected) {
+	$account = cloud_gcp_account(['credential_source' => 'instance']);
+	[$driver, $http] = cloud_gcp_driver($account, static function (HttpRequest $req) use ($lastPage): HttpResponse {
+		if ($req->url === GcpAuth::METADATA_URL) {
+			return new HttpResponse(200, [], '{"access_token":"fixture","expires_in":3600}');
+		}
+
+		return new HttpResponse(200, [], str_contains($req->url, 'pageToken=')
+			? $lastPage
+			: '{"items":{"zones/us-central1-a":{"instances":[{"id":"123"}]}},"nextPageToken":"next"}');
+	});
+
+	expect(fn () => $driver->discover($account, new Secret('')))->toThrow(function (DriverError $error) use ($expected) {
+		expect($error->errorClass)->toBe($expected);
+	});
+	expect($http->sent)->toHaveCount(3)
+		->and($http->sent[2]->url)->toContain('pageToken=next');
+})->with([
+	'unreachable zone'      => ['{"items":{},"unreachables":["zones/us-central1-b"]}', ErrorClass::Transient],
+	'partial success'       => ['{"items":{},"warning":{"code":"PARTIAL_SUCCESS"}}', ErrorClass::Transient],
+	'embedded error'        => ['{"items":{},"error":{"code":500}}', ErrorClass::Malformed],
+	'failed zone'           => ['{"items":{"zones/us-central1-b":{"warning":{"code":"UNREACHABLE"}}}}', ErrorClass::Transient],
+	'wrong envelope'        => ['{"error":{"code":500}}', ErrorClass::Malformed],
+	'invalid scope map'     => ['{"items":"invalid"}', ErrorClass::Malformed],
+	'invalid instance list' => ['{"items":{"zones/us-central1-b":{"instances":{}}}}', ErrorClass::Malformed],
+	'invalid instance'      => ['{"items":{"zones/us-central1-b":{"instances":[null]}}}', ErrorClass::Malformed],
+	'invalid continuation'  => ['{"items":{},"nextPageToken":123}', ErrorClass::Malformed],
+]);
+
+it('keeps instances from both GCE pages with an informational warning', function () {
+	$account = cloud_gcp_account(['credential_source' => 'instance']);
+	[$driver] = cloud_gcp_driver($account, static function (HttpRequest $req): HttpResponse {
+		if ($req->url === GcpAuth::METADATA_URL) {
+			return new HttpResponse(200, [], '{"access_token":"fixture","expires_in":3600}');
+		}
+
+		return new HttpResponse(200, [], str_contains($req->url, 'pageToken=next')
+			? '{"items":{"zones/us-central1-b":{"instances":[{"id":"456"}]}},"warning":{"code":"DEPRECATED_RESOURCE_USED"}}'
+			: '{"items":{"zones/us-central1-a":{"instances":[{"id":"123"}]}},"nextPageToken":"next"}');
+	});
+
+	$inventory = $driver->discover($account, new Secret(''));
+
+	expect($inventory->requests)->toBe(2)
+		->and(array_column($inventory->resources, 'providerId'))->toBe(['123', '456'])
+		->and(array_column($inventory->resources, 'region'))->toBe(['us-central1-a', 'us-central1-b']);
+});
+
+it('accepts empty GCE scope maps and no-results warnings', function (string $body) {
+	$account = cloud_gcp_account(['credential_source' => 'instance']);
+	[$driver] = cloud_gcp_driver($account, static fn (HttpRequest $req): HttpResponse => $req->url === GcpAuth::METADATA_URL
+		? new HttpResponse(200, [], '{"access_token":"fixture","expires_in":3600}')
+		: new HttpResponse(200, [], $body));
+
+	expect($driver->discover($account, new Secret(''))->resources)->toBe([]);
+})->with([
+	'empty project' => ['{"items":{},"unreachables":[]}'],
+	'empty page'    => ['{"warning":{"code":"NO_RESULTS_ON_PAGE"}}'],
+	'empty zone'    => ['{"items":{"zones/us-central1-a":{"warning":{"code":"NO_RESULTS_ON_PAGE"}}}}'],
+]);
+
 it('chunks GCP Monitoring instance filters server-side and reports executionErrors and unreachable partial failures', function () {
 	$account = cloud_gcp_account(['credential_source' => 'instance']);
 	$filters = [];
