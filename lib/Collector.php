@@ -47,6 +47,15 @@ final class Collector {
 	}
 
 	/**
+	 * After a backward clock correction, treat a local scheduling timestamp
+	 * more than one interval ahead as unset. Small offsets still defer work.
+	 * This does not apply to a live lease or a provider's retry deadline.
+	 */
+	private static function schedulingTime(int $time, int $now, int $interval): int {
+		return $time - $now > $interval ? 0 : $time;
+	}
+
+	/**
 	 * Construct a poller collector runner with its repositories and services.
 	 *
 	 * @param AccountRepository     $accounts     account repository
@@ -94,7 +103,9 @@ final class Collector {
 		$lastRun  = [];
 
 		foreach ($accounts as $account) {
-			$lastRun[$account->id] = $this->leases->lastAcquired($account->id);
+			$lastRun[$account->id] = self::schedulingTime(
+				$this->leases->lastAcquired($account->id), $started, $account->collectInterval
+			);
 		}
 
 		usort(
@@ -146,11 +157,14 @@ final class Collector {
 		// since the last start drifts around the interval. Without slack, an
 		// interval equal to the poller interval would often read as not yet
 		// due and collect only every other cycle.
-		if ($previous->runStarted > 0 && $now - $previous->runStarted < self::dueAfter($account->collectInterval)) {
+		$lastStart = self::schedulingTime($previous->runStarted, $now, $account->collectInterval);
+		if ($lastStart > 0 && $now - $lastStart < self::dueAfter($account->collectInterval)) {
 			return;
 		}
 
-		$driver = $this->drivers->for($account);
+		$discoveredAt = self::schedulingTime($previous->discoveredAt, $now, $account->discoverInterval);
+		$discovery    = $discoveredAt !== $previous->discoveredAt ? CollectionState::Never : $previous->discovery;
+		$driver       = $this->drivers->for($account);
 
 		if ($driver === null) {
 			$this->health->save(
@@ -161,8 +175,8 @@ final class Collector {
 					microtime(true) - $start,
 					CollectionState::Failed,
 					ErrorClass::Config,
-					discoveredAt: $previous->discoveredAt,
-					discovery: $previous->discovery
+					discoveredAt: $discoveredAt,
+					discovery: $discovery
 				),
 				$this->holder,
 				$this->clock->now()
@@ -183,8 +197,8 @@ final class Collector {
 					microtime(true) - $start,
 					CollectionState::Failed,
 					ErrorClass::Config,
-					discoveredAt: $previous->discoveredAt,
-					discovery: $previous->discovery
+					discoveredAt: $discoveredAt,
+					discovery: $discovery
 				),
 				$this->holder,
 				$this->clock->now()
@@ -196,13 +210,11 @@ final class Collector {
 		$this->redactor->add($credential);
 
 		$requests     = 0;
-		$discoveredAt = $previous->discoveredAt;
-		$discovery    = $previous->discovery;
 		$throttled    = null;
 		$throttledAt  = null;
 		$discoveryWait = 0;
 
-		if ($now - $previous->discoveredAt >= $account->discoverInterval) {
+		if ($discoveredAt === 0 || $now - $discoveredAt >= $account->discoverInterval) {
 			try {
 				$inventory = $driver->discover($account, $credential);
 

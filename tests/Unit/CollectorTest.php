@@ -281,8 +281,12 @@ it('handles skipped leases, budget exhaustion, retry-after pauses, missing drive
 	];
 	expect($collector->run(1, 60))->toBe(['accounts' => 1, 'skipped' => 0, 'stopped_early' => false]);
 
-	// Case 5: missing driver records Failed/Config health.
-	$GLOBALS['__cloud_db_rows']['FROM plugin_cloud_health WHERE account_id = ?'] = [];
+	// A configuration failure must not restore a discarded discovery timestamp.
+	$GLOBALS['__cloud_db_rows']['FROM plugin_cloud_health WHERE account_id = ?'] = [[
+		'account_id'    => 1,
+		'discovered_at' => $clock->now() + 3601,
+		'discovery'     => 'ok',
+	]];
 	$GLOBALS['__cloud_db_exec']                                                  = [];
 	expect($collector->run(1, 60))->toBe(['accounts' => 1, 'skipped' => 0, 'stopped_early' => false]);
 	$healthInsert = array_values(array_filter(
@@ -291,7 +295,9 @@ it('handles skipped leases, budget exhaustion, retry-after pauses, missing drive
 	));
 	expect($healthInsert)->toHaveCount(1)
 		->and($healthInsert[0]['params'][4])->toBe(CollectionState::Failed->value)
-		->and($healthInsert[0]['params'][5])->toBe(ErrorClass::Config->value);
+		->and($healthInsert[0]['params'][5])->toBe(ErrorClass::Config->value)
+		->and($healthInsert[0]['params'][9])->toBe(0)
+		->and($healthInsert[0]['params'][10])->toBe(CollectionState::Never->value);
 
 	// Case 6: driver present, missing credential records Failed/Config health and logs warning.
 	$drivers = new Drivers(static fn (OutboundPolicy $p): HttpTransport => new RefusingTransport());
@@ -310,12 +316,23 @@ it('handles skipped leases, budget exhaustion, retry-after pauses, missing drive
 		'poller1-test'
 	);
 
+	// A failed first discovery has no successful timestamp. Keep that outcome.
+	$GLOBALS['__cloud_db_rows']['FROM plugin_cloud_health WHERE account_id = ?'] = [[
+		'account_id'    => 1,
+		'discovered_at' => 0,
+		'discovery'     => 'failed',
+	]];
 	$GLOBALS['__cloud_db_exec'] = [];
 	expect($collectorWithDriver->run(1, 60))->toBe(['accounts' => 1, 'skipped' => 0, 'stopped_early' => false]);
 	expect(array_column($GLOBALS['__cloud_log'], 'message'))->toContain('WARNING: Account 1: credential unavailable: no credential is stored for this account');
+	$healthInsert = array_values(array_filter(
+		$GLOBALS['__cloud_db_exec'],
+		static fn (array $e): bool => str_contains($e['sql'], 'INSERT INTO plugin_cloud_health')
+	));
+	expect($healthInsert[0]['params'][10])->toBe(CollectionState::Failed->value);
 });
 
-it('starts the retry delay when the provider throttles the account', function (bool $duringDiscovery) {
+it('starts the retry delay when the provider throttles the account', function (bool $duringDiscovery, bool $rollback) {
 	$clock = new FixedClock(1731542400);
 	$vault = cloud_temp_vault_secret(1, 'dop_v1_token');
 
@@ -343,7 +360,13 @@ it('starts the retry delay when the provider throttles the account', function (b
 			],
 		];
 
-		if (!$duringDiscovery) {
+		if ($rollback) {
+			$GLOBALS['__cloud_db_rows']['FROM plugin_cloud_health WHERE account_id = ?'] = [[
+				'account_id'    => 1,
+				'run_started'   => $clock->now() + 3601,
+				'discovered_at' => $clock->now() + 3601,
+			]];
+		} elseif (!$duringDiscovery) {
 			$GLOBALS['__cloud_db_rows']['FROM plugin_cloud_health WHERE account_id = ?'] = [
 				['account_id' => 1, 'discovered_at' => $clock->now()],
 			];
@@ -395,10 +418,19 @@ it('starts the retry delay when the provider throttles the account', function (b
 			->and($healthWrites[0]['params'][5])->toBe(ErrorClass::Throttled->value)
 			->and($healthWrites[0]['params'][1])->toBe(1731542400)
 			->and($healthWrites[0]['params'][12])->toBe(1731542400 + 45 + 300);
+
+		if ($rollback) {
+			// Keep the retry deadline, but do not restore an impossible discovery time.
+			expect($healthWrites[0]['params'][9])->toBe(0);
+		}
 	} finally {
 		@unlink($vault['keyFile']);
 	}
-})->with(['discovery' => [true], 'collection' => [false]]);
+})->with([
+	'discovery'                => [true, false],
+	'collection'               => [false, false],
+	'discovery after rollback' => [true, true],
+]);
 
 it('exercises SettingsRepository, Verifier, Log, SystemClock, RefusingTransport, and repository helpers', function () {
 	$clock = new SystemClock();
