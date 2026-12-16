@@ -375,26 +375,34 @@ final class AzureDriver implements ProviderDriver {
 				'POST',
 				'https://' . self::ARM_HOST . '/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01',
 				$armToken,
-				$jsonBody
+				$jsonBody,
+				preserveObjects: true
 			);
 			$requests++;
 
-			$rows = is_array($body['data'] ?? null) ? $body['data'] : [];
+			// Only complete inventories can safely advance missing-resource counters.
+			$rows = $body['data'] ?? null;
+
+			if (!is_array($rows)) {
+				throw new DriverError(ErrorClass::Malformed, 'Azure Resource Graph data list missing');
+			}
+
+			$next = self::nextInventoryPage($body, $page, count($rows));
 
 			foreach ($rows as $row) {
-				if (!is_array($row)) {
-					continue;
+				if (!$row instanceof \stdClass) {
+					throw new DriverError(ErrorClass::Malformed, 'invalid Azure Resource Graph row');
 				}
 
-				$id       = is_string($row['id'] ?? null) ? trim($row['id']) : '';
-				$name     = is_string($row['name'] ?? null) ? trim($row['name']) : '';
-				$location = is_string($row['location'] ?? null) ? strtolower(trim($row['location'])) : '';
+				$id       = is_string($row->id ?? null) ? trim($row->id) : '';
+				$name     = is_string($row->name ?? null) ? trim($row->name) : '';
+				$location = is_string($row->location ?? null) ? strtolower(trim($row->location)) : '';
 
-				if (preg_match(self::RESOURCE_ID_RE, $id) !== 1) {
-					continue;
+				if ($location === '' || preg_match(self::RESOURCE_ID_RE, $id) !== 1) {
+					throw new DriverError(ErrorClass::Malformed, 'invalid Azure Resource Graph VM identity');
 				}
 
-				if ($regionSet !== [] && $location !== '' && !isset($regionSet[$location])) {
+				if ($regionSet !== [] && !isset($regionSet[$location])) {
 					continue;
 				}
 
@@ -410,8 +418,6 @@ final class AzureDriver implements ProviderDriver {
 				}
 			}
 
-			$next = is_string($body['$skipToken'] ?? null) ? trim($body['$skipToken']) : '';
-
 			if ($next === '') {
 				return new Inventory(array_values($seen), $requests);
 			}
@@ -420,6 +426,40 @@ final class AzureDriver implements ProviderDriver {
 		}
 
 		throw new DriverError(ErrorClass::Malformed, 'Azure Resource Graph query exceeded max pages');
+	}
+
+	/**
+	 * A truncated Resource Graph response can omit the continuation token.
+	 *
+	 * @param array<array-key, mixed> $body Resource Graph response
+	 * @param int $page one-based page number
+	 * @param int $rowCount raw page size before region filtering or deduplication
+	 * @throws DriverError
+	 */
+	private static function nextInventoryPage(array $body, int $page, int $rowCount): string {
+		$token     = $body['$skipToken'] ?? '';
+		$truncated = $body['resultTruncated'] ?? false;
+
+		if (!is_string($token) || !in_array($truncated, [true, false, 'true', 'false'], true)) {
+			throw new DriverError(ErrorClass::Malformed, 'invalid Azure Resource Graph pagination');
+		}
+
+		$token = trim($token);
+
+		if ($token === '' && ($truncated === true || $truncated === 'true')) {
+			throw new DriverError(ErrorClass::Transient, 'Azure Resource Graph returned a truncated inventory');
+		}
+
+		// The total can change between pages as Resource Graph catches up.
+		if (array_key_exists('count', $body) && $body['count'] !== $rowCount) {
+			throw new DriverError(ErrorClass::Malformed, 'Azure Resource Graph page count mismatch');
+		}
+
+		if ($page === 1 && $token === '' && array_key_exists('totalRecords', $body) && $body['totalRecords'] !== $rowCount) {
+			throw new DriverError(ErrorClass::Malformed, 'Azure Resource Graph inventory count mismatch');
+		}
+
+		return $token;
 	}
 
 	/**
@@ -864,7 +904,7 @@ final class AzureDriver implements ProviderDriver {
 	 * @return array<array-key, mixed>
 	 * @throws DriverError
 	 */
-	private function sendJson(string $method, string $url, Secret $token, ?string $body = null): array {
+	private function sendJson(string $method, string $url, Secret $token, ?string $body = null, bool $preserveObjects = false): array {
 		$headers = [
 			'Authorization' => 'Bearer ' . $token->reveal(),
 			'Accept'        => 'application/json',
@@ -883,9 +923,14 @@ final class AzureDriver implements ProviderDriver {
 		DriverError::checkHttpStatus($response, $this->clock, [529 => ErrorClass::Throttled]);
 
 		try {
-			$decoded = json_decode($response->body, true, 64, JSON_THROW_ON_ERROR);
+			// Resource Graph must distinguish an empty data array from an empty object.
+			$decoded = json_decode($response->body, !$preserveObjects, 64, JSON_THROW_ON_ERROR);
 		} catch (\JsonException) {
 			throw new DriverError(ErrorClass::Malformed, 'Azure response is not JSON');
+		}
+
+		if ($decoded instanceof \stdClass) {
+			return get_object_vars($decoded);
 		}
 
 		if (!is_array($decoded)) {
