@@ -144,6 +144,7 @@ final class GcpAuth {
 		array $keyDoc,
 		string $scope,
 		int $now,
+		?Clock $clock = null,
 	): array {
 		$email   = is_string($keyDoc['client_email'] ?? null) ? trim($keyDoc['client_email']) : '';
 		$pem     = is_string($keyDoc['private_key'] ?? null) ? $keyDoc['private_key'] : '';
@@ -168,7 +169,7 @@ final class GcpAuth {
 			throw DriverError::fromTransport($e);
 		}
 
-		return self::parseTokenResponse($response, $now);
+		return self::parseTokenResponse($response, $now, $clock);
 	}
 
 	/**
@@ -177,7 +178,7 @@ final class GcpAuth {
 	 * @return array{token: Secret, expiresAt: int}
 	 * @throws DriverError
 	 */
-	public static function fetchMetadataToken(HttpTransport $http, int $now): array {
+	public static function fetchMetadataToken(HttpTransport $http, int $now, ?Clock $clock = null): array {
 		try {
 			$response = $http->send(new HttpRequest(
 				'GET',
@@ -194,42 +195,16 @@ final class GcpAuth {
 			throw DriverError::fromTransport($e);
 		}
 
-		return self::parseTokenResponse($response, $now);
+		return self::parseTokenResponse($response, $now, $clock);
 	}
 
 	/**
 	 * @return array{token: Secret, expiresAt: int}
 	 * @throws DriverError
 	 */
-	private static function parseTokenResponse(HttpResponse $response, int $now): array {
-		if ($response->status !== 200) {
-			$class = match (true) {
-				$response->status === 400 || $response->status === 401 => ErrorClass::Auth,
-				$response->status === 403                              => ErrorClass::Permission,
-				$response->status === 429                              => ErrorClass::Throttled,
-				$response->status >= 500                               => ErrorClass::Transient,
-				default                                                => ErrorClass::Malformed,
-			};
+	private static function parseTokenResponse(HttpResponse $response, int $now, ?Clock $clock): array {
+		DriverError::checkHttpStatus($response, $clock ?? $now, [400 => ErrorClass::Auth]);
 
-			throw new DriverError($class, 'HTTP ' . $response->status);
-		}
-
-		try {
-			$decoded = json_decode($response->body, true, 16, JSON_THROW_ON_ERROR);
-		} catch (\JsonException) {
-			throw new DriverError(ErrorClass::Malformed, 'OAuth2 token response is not JSON');
-		}
-
-		if (!is_array($decoded) || !is_string($decoded['access_token'] ?? null) || $decoded['access_token'] === '') {
-			throw new DriverError(ErrorClass::Malformed, 'OAuth2 token response missing access_token');
-		}
-
-		$expiresIn = is_numeric($decoded['expires_in'] ?? null) ? (int) $decoded['expires_in'] : 3600;
-		$expiresIn = max(60, min(self::MAX_LIFETIME, $expiresIn));
-
-		return [
-			'token'     => new Secret($decoded['access_token']),
-			'expiresAt' => $now + $expiresIn,
-		];
+		return OAuthTokenResponse::decode($response, $now, 'OAuth2', self::MAX_LIFETIME);
 	}
 }

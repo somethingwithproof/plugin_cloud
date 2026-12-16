@@ -335,22 +335,7 @@ final class DigitalOceanDriver implements ProviderDriver {
 			throw DriverError::fromTransport($e);
 		}
 
-		$class = match (true) {
-			$response->status === 200 => null,
-			$response->status === 401 => ErrorClass::Auth,
-			$response->status === 403 => ErrorClass::Permission,
-			$response->status === 429 => ErrorClass::Throttled,
-			$response->status >= 500  => ErrorClass::Transient,
-			default                   => ErrorClass::Malformed,
-		};
-
-		if ($class !== null) {
-			throw new DriverError(
-				$class,
-				'HTTP ' . $response->status,
-				$class === ErrorClass::Throttled ? $this->retryAfter($response) : 0
-			);
-		}
+		DriverError::checkHttpStatus($response, $this->clock);
 
 		$this->checkShare($response);
 
@@ -365,18 +350,6 @@ final class DigitalOceanDriver implements ProviderDriver {
 		}
 
 		return $body;
-	}
-
-	/**
-	 * Retry-After as seconds or an HTTP date, bounded; 0 when absent.
-	 */
-	private function retryAfter(HttpResponse $response): int {
-		$value = trim($response->header('retry-after'));
-		$wait  = ctype_digit($value)
-			? (int) $value
-			: (($at = strtotime($value)) !== false && $value !== '' ? $at - $this->clock->now() : 0);
-
-		return max(0, min(self::MAX_WAIT, $wait));
 	}
 
 	/**

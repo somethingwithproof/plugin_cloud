@@ -23,6 +23,9 @@ namespace Somethingwithproof\Cloud;
  * Immutable HTTP response value object returned by HttpTransport.
  */
 final readonly class HttpResponse {
+	/** Upper bound in seconds on a provider-requested collection pause. */
+	private const MAX_RETRY_AFTER = 3600;
+
 	/**
 	 * Construct an HTTP response snapshot.
 	 *
@@ -45,5 +48,23 @@ final readonly class HttpResponse {
 	 */
 	public function header(string $name): string {
 		return $this->headers[strtolower($name)] ?? '';
+	}
+
+	/**
+	 * Retry-After in seconds, bounded to one hour for both token and data requests.
+	 * An absent header or past deadline adds no delay.
+	 *
+	 * @param int $now current Unix timestamp for HTTP-date values
+	 */
+	public function retryAfter(int $now): int {
+		$value = trim($this->header('retry-after'));
+
+		if (ctype_digit($value)) {
+			return min(self::MAX_RETRY_AFTER, (int) $value);
+		}
+
+		$at = $value === '' ? false : strtotime($value);
+
+		return $at === false ? 0 : max(0, min(self::MAX_RETRY_AFTER, $at - $now));
 	}
 }

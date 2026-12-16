@@ -101,6 +101,40 @@ function cloud_az_driver(Account $account, Closure $answer): array {
 	return [new AzureDriver($guard, new FixedClock(CLOUD_AZ_NOW)), $inner];
 }
 
+it('preserves the one-day Azure identity token limit for callers supplying a timestamp', function () {
+	$http = $this->createStub(HttpTransport::class);
+	$http->method('send')->willReturn(new HttpResponse(200, [], '{"access_token":"sample","expires_in":90000}'));
+
+	$result = AzureAuth::acquireManagedIdentityToken($http, AzureAuth::ARM_RESOURCE, CLOUD_AZ_NOW);
+	expect($result['expiresAt'])->toBe(CLOUD_AZ_NOW + 86400);
+});
+
+it('preserves the token throttle delay without sending Azure metrics requests', function (
+	int $status,
+	string $delay,
+	ErrorClass $error,
+	int $wait
+) {
+	$account = cloud_az_account();
+	[$driver, $http] = cloud_az_driver($account, static fn () => new HttpResponse($status, ['retry-after' => $delay], '{}'));
+	$vm = 'eastus|/subscriptions/' . CLOUD_AZ_SUB . '/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/vm1';
+
+	$result = $driver->collect($account, cloud_az_cred(), [
+		new MetricRequest(1, AzureDriver::TYPE_VM, $vm, 'azvm_cpu_pct'),
+	]);
+
+	expect($http->sent)->toHaveCount(1)
+		->and($http->sent[0]->url)->toBe('https://login.microsoftonline.com/' . CLOUD_AZ_TENANT . '/oauth2/v2.0/token')
+		->and($result->observations)->toBe([])
+		->and($result->error)->toBe($error)
+		->and($result->retryAfter)->toBe($wait);
+})->with([
+	'seconds'         => [429, '900', ErrorClass::Throttled, 900],
+	'bounded wait'    => [529, '86400', ErrorClass::Throttled, 3600],
+	'invalid request' => [400, '900', ErrorClass::Auth, 0],
+	'not a throttle'  => [403, '900', ErrorClass::Permission, 0],
+]);
+
 it('encodes Entra ID client credentials form per Microsoft docs and refuses certificate assertions', function () {
 	$body = AzureAuth::buildClientCredentialsBody(
 		'11111111-2222-3333-4444-555555555555',

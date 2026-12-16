@@ -61,11 +61,6 @@ final class GcpDriver implements ProviderDriver {
 	private const MAX_FILTER_RESOURCES = 50;
 
 	/**
-	 * Maximum bounded Retry-After wait duration in seconds.
-	 */
-	private const MAX_WAIT       = 3600;
-
-	/**
 	 * Nominal 30-day month in seconds for usage estimates.
 	 */
 	private const MONTH          = 2592000;
@@ -505,7 +500,7 @@ final class GcpDriver implements ProviderDriver {
 
 					// Keep this page's valid points, but do not send another request after a throttle.
 					if ($stopped) {
-						$retryAfter = $this->retryAfter($response);
+						$retryAfter = $response->retryAfter($this->clock->now());
 
 						break;
 					}
@@ -695,7 +690,7 @@ final class GcpDriver implements ProviderDriver {
 		}
 
 		if ($account->credentialSource === CredentialSource::Instance) {
-			$result = GcpAuth::fetchMetadataToken($this->http, $now);
+			$result = GcpAuth::fetchMetadataToken($this->http, $now, $this->clock);
 		} else {
 			try {
 				$doc = json_decode($credential->reveal(), true, 16, JSON_THROW_ON_ERROR);
@@ -707,7 +702,7 @@ final class GcpDriver implements ProviderDriver {
 				throw new DriverError(ErrorClass::Config, 'GCP service account credential must be a JSON object');
 			}
 
-			$result = GcpAuth::exchangeServiceAccount($this->http, $doc, GcpAuth::DEFAULT_SCOPE, $now);
+			$result = GcpAuth::exchangeServiceAccount($this->http, $doc, GcpAuth::DEFAULT_SCOPE, $now, $this->clock);
 		}
 
 		$this->cachedToken    = $result['token'];
@@ -737,22 +732,7 @@ final class GcpDriver implements ProviderDriver {
 			throw DriverError::fromTransport($e);
 		}
 
-		$class = match (true) {
-			$response->status === 200 => null,
-			$response->status === 401 => ErrorClass::Auth,
-			$response->status === 403 => ErrorClass::Permission,
-			$response->status === 429 => ErrorClass::Throttled,
-			$response->status >= 500  => ErrorClass::Transient,
-			default                   => ErrorClass::Malformed,
-		};
-
-		if ($class !== null) {
-			throw new DriverError(
-				$class,
-				'HTTP ' . $response->status,
-				$class === ErrorClass::Throttled ? $this->retryAfter($response) : 0
-			);
-		}
+		DriverError::checkHttpStatus($response, $this->clock);
 
 		try {
 			$decoded = json_decode($response->body, true, 64, JSON_THROW_ON_ERROR);
@@ -765,20 +745,5 @@ final class GcpDriver implements ProviderDriver {
 		}
 
 		return [$decoded, $response];
-	}
-
-	/**
-	 * Parse Retry-After seconds or HTTP-date header bounded to MAX_WAIT.
-	 *
-	 * @param HttpResponse $response throttled HTTP response
-	 * @return int wait duration in seconds
-	 */
-	private function retryAfter(HttpResponse $response): int {
-		$value = trim($response->header('retry-after'));
-		$wait  = ctype_digit($value)
-			? (int) $value
-			: (($at = strtotime($value)) !== false && $value !== '' ? $at - $this->clock->now() : 0);
-
-		return max(0, min(self::MAX_WAIT, $wait));
 	}
 }

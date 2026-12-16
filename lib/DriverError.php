@@ -47,4 +47,32 @@ final class DriverError extends \RuntimeException {
 	public static function fromTransport(TransportError $error): self {
 		return new self($error->errorClass(), $error->kind);
 	}
+
+	/**
+	 * Provider APIs expect HTTP 200. Token endpoints also classify 400 as
+	 * an authentication error, and Azure treats 529 as throttling.
+	 *
+	 * @param array<int, ErrorClass> $overrides endpoint-specific status codes
+	 * @throws self
+	 */
+	public static function checkHttpStatus(HttpResponse $response, Clock|int $clock, array $overrides = []): void {
+		$status = $response->status;
+
+		if ($status === 200) {
+			return;
+		}
+
+		$class = $overrides[$status] ?? match ($status) {
+			401     => ErrorClass::Auth,
+			403     => ErrorClass::Permission,
+			429     => ErrorClass::Throttled,
+			default => $status >= 500 ? ErrorClass::Transient : ErrorClass::Malformed,
+		};
+
+		$wait = $class === ErrorClass::Throttled
+			? $response->retryAfter($clock instanceof Clock ? $clock->now() : $clock)
+			: 0;
+
+		throw new self($class, 'HTTP ' . $status, $wait);
+	}
 }

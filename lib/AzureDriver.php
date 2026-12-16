@@ -57,11 +57,6 @@ final class AzureDriver implements ProviderDriver {
 	private const MAX_PAGES        = 200;
 
 	/**
-	 * Maximum bounded Retry-After wait duration in seconds.
-	 */
-	private const MAX_WAIT         = 3600;
-
-	/**
 	 * Nominal 30-day month in seconds for usage estimates.
 	 */
 	private const MONTH            = 2592000;
@@ -835,7 +830,7 @@ final class AzureDriver implements ProviderDriver {
 				}
 			}
 
-			$result = AzureAuth::acquireManagedIdentityToken($this->http, $resource, $now, $clientId);
+			$result = AzureAuth::acquireManagedIdentityToken($this->http, $resource, $now, $clientId, $this->clock);
 		} else {
 			$tenant = $account->scope['tenant'] ?? '';
 
@@ -857,7 +852,7 @@ final class AzureDriver implements ProviderDriver {
 			$clientSecret = is_string($doc['client_secret'] ?? null) ? $doc['client_secret'] : '';
 			$scope        = $plane === 'arm' ? AzureAuth::ARM_SCOPE : AzureAuth::METRICS_SCOPE;
 
-			$result = AzureAuth::acquireClientCredentialsToken($this->http, $tenant, $clientId, $clientSecret, $scope, $now);
+			$result = AzureAuth::acquireClientCredentialsToken($this->http, $tenant, $clientId, $clientSecret, $scope, $now, $this->clock);
 		}
 
 		$this->tokens[$plane] = $result;
@@ -885,22 +880,7 @@ final class AzureDriver implements ProviderDriver {
 			throw DriverError::fromTransport($e);
 		}
 
-		$class = match (true) {
-			$response->status === 200                              => null,
-			$response->status === 401                              => ErrorClass::Auth,
-			$response->status === 403                              => ErrorClass::Permission,
-			$response->status === 429 || $response->status === 529 => ErrorClass::Throttled,
-			$response->status >= 500                               => ErrorClass::Transient,
-			default                                                => ErrorClass::Malformed,
-		};
-
-		if ($class !== null) {
-			throw new DriverError(
-				$class,
-				'HTTP ' . $response->status,
-				$class === ErrorClass::Throttled ? $this->retryAfter($response) : 0
-			);
-		}
+		DriverError::checkHttpStatus($response, $this->clock, [529 => ErrorClass::Throttled]);
 
 		try {
 			$decoded = json_decode($response->body, true, 64, JSON_THROW_ON_ERROR);
@@ -913,20 +893,5 @@ final class AzureDriver implements ProviderDriver {
 		}
 
 		return $decoded;
-	}
-
-	/**
-	 * Parse Retry-After seconds or HTTP-date header bounded to MAX_WAIT.
-	 *
-	 * @param HttpResponse $response throttled HTTP response
-	 * @return int wait duration in seconds
-	 */
-	private function retryAfter(HttpResponse $response): int {
-		$value = trim($response->header('retry-after'));
-		$wait  = ctype_digit($value)
-			? (int) $value
-			: (($at = strtotime($value)) !== false && $value !== '' ? $at - $this->clock->now() : 0);
-
-		return max(0, min(self::MAX_WAIT, $wait));
 	}
 }
