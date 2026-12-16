@@ -106,6 +106,25 @@ jobs:
         persist-credentials: false
         path: cacti/plugins/cloud
 
+    # Exercise both supported Cacti lines on PHP 8.4 (ADR 0006).
+    - name: Checkout Thold
+      if: matrix.php == '8.4'
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        repository: Cacti/plugin_thold
+        ref: 1eb406bd0f81f3204358cce7bd43c8bb5adc8e4a # v1.8.2
+        path: cacti/plugins/thold
+
+    - name: Checkout Maint
+      if: matrix.php == '8.4'
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        repository: Cacti/plugin_maint
+        ref: cd62de9cc323a4f5a8ac80a8d9dda3c7fa16c470 # v1.3
+        path: cacti/plugins/maint
+
     - name: Install PHP ${{ matrix.php }}
       uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
       with:
@@ -137,6 +156,8 @@ jobs:
         mariadb -e "GRANT SELECT ON mysql.time_zone_name TO 'cactiuser'@'127.0.0.1';"
         mariadb -e "FLUSH PRIVILEGES;"
         mariadb cacti < cacti/cacti.sql
+        # A forced poll also starts automation for the bundled sample network.
+        mariadb cacti -e 'DELETE FROM automation_networks'
         mariadb -e "INSERT INTO settings (name, value) VALUES ('path_php_binary', '$(command -v php)')" cacti
 
     - name: Create Cacti config.php
@@ -265,6 +286,21 @@ jobs:
         if grep -E "Fatal error|Warning:|Uncaught" "$RUNNER_TEMP/php-perf.log"; then
           exit 1
         fi
+
+    # Thold alerts and restores on cloud values, the age threshold alerts when
+    # collection stops, and Maint on the scope device suppresses both (#46).
+    # Cacti can exit successfully during bootstrap. Require the final marker too.
+    - name: Alert through Thold and Maint
+      if: matrix.php == '8.4'
+      working-directory: cacti
+      env:
+        CLOUD_TEST_DATABASE: disposable
+      run: |
+        php cli/plugin_manage.php --plugin=thold --install --enable
+        php cli/plugin_manage.php --plugin=maint --install --enable
+        set -eo pipefail
+        php plugins/cloud/tests/bin/alerting.php | tee "$RUNNER_TEMP/cloud-alerts.log"
+        grep -Fx 'Cloud alerting checks complete.' "$RUNNER_TEMP/cloud-alerts.log"
 
   # A 1.2.31 site may still run PHP 8.1. Enabling the plugin there must be
   # refused with a message and leave Cacti working, both on a fresh install
