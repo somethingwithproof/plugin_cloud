@@ -177,6 +177,20 @@ jobs:
       working-directory: cacti
       run: php plugins/cloud/tests/bin/php-guard-check.php
 
+    - name: Check the documented health commands before adding accounts
+      working-directory: cacti
+      run: |
+        set -euo pipefail
+        guide=plugins/cloud/docs/install.md
+        health=(php plugins/cloud/cli/cloud.php health)
+        grep -Fx "${health[*]}" "$guide"
+        summary=$("${health[@]}")
+        test "$summary" = 'No cloud accounts found.'
+
+        health+=(--format=json --poller=1)
+        grep -Fx "${health[*]}" "$guide"
+        "${health[@]}" | jq -es 'length == 1 and .[0].poller_id == 1 and .[0].accounts == []'
+
     # Against the minimum supported release only: the 1.2.x branch's
     # docblocks give PDO connections as resources and mistype some
     # parameters, which PHPStan reports at every call site.

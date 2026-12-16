@@ -4,6 +4,7 @@ This project is in development; milestone 2 (foundation) is merged and there is 
 
 ## Before you start
 
+- [Check a fresh Cloud installation](docs/install.md) on a disposable Cacti site without provider credentials.
 - Read [docs/PLAN.md](docs/PLAN.md) and the [decision records](docs/decisions/).
 - Find or open an issue first. Pull requests should reference the issue they resolve.
 - A change that contradicts an accepted decision record needs a new decision issue, not a pull request.
