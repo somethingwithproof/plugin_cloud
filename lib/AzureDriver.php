@@ -593,6 +593,17 @@ final class AzureDriver implements ProviderDriver {
 									continue;
 								}
 
+								$nameObj = $metricBlock['name'] ?? null;
+								$mName   = is_array($nameObj) && is_string($nameObj['value'] ?? null)
+									? $nameObj['value']
+									: (is_string($nameObj) ? $nameObj : '');
+
+								// Azure applies the batch's metric list to every resource. Ignore errors
+								// only for metrics known to be requested exclusively on other resources.
+								if (isset($metricNames[$mName]) && !isset($lookup[$resId][$mName])) {
+									continue;
+								}
+
 								$errCode = is_string($metricBlock['errorCode'] ?? null) ? trim($metricBlock['errorCode']) : '';
 
 								if ($errCode !== '' && strcasecmp($errCode, 'Success') !== 0) {
@@ -600,11 +611,6 @@ final class AzureDriver implements ProviderDriver {
 
 									continue;
 								}
-
-								$nameObj = $metricBlock['name'] ?? null;
-								$mName   = is_array($nameObj) && is_string($nameObj['value'] ?? null)
-									? $nameObj['value']
-									: (is_string($nameObj) ? $nameObj : '');
 
 								if ($mName === '' || !isset($lookup[$resId][$mName])) {
 									continue;
