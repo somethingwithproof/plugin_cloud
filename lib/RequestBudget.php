@@ -95,7 +95,7 @@ final class RequestBudget {
 			$fit      = min($fit, (int) floor(max(0, $perRun - $spent) / $cost));
 		}
 
-		if ($driver instanceof AwsDriver || $driver instanceof AzureDriver) {
+		if ($driver instanceof AwsDriver || $driver instanceof AzureDriver || $driver instanceof GcpDriver) {
 			$fit = min($fit, $driver->affordablePrefix($account, $wanted));
 		} elseif ($account->monthlyCeiling !== null) {
 			$estimate ??= $driver->estimate($wanted, $account->collectInterval);
