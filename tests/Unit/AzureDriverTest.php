@@ -387,6 +387,55 @@ it('estimates the Azure batches sent for each region, namespace and aggregation'
 		->and($estimate->monthlyCost)->toBe(0.432);
 });
 
+it('ignores Azure batch errors only for metrics requested exclusively on other VMs', function (
+	mixed $failedName,
+	?ErrorClass $expected,
+) {
+	$account  = cloud_az_account();
+	$vm       = '/subscriptions/' . CLOUD_AZ_SUB . '/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/vm';
+	$requests = [
+		new MetricRequest(1, AzureDriver::TYPE_VM, 'eastus|' . $vm . '1', 'azvm_cpu_pct'),
+		new MetricRequest(2, AzureDriver::TYPE_VM, 'eastus|' . $vm . '2', 'azvm_mem_avail'),
+	];
+	[$driver] = cloud_az_driver($account, static function (HttpRequest $request) use ($failedName, $vm): HttpResponse {
+		if (str_contains($request->url, 'login.microsoftonline.com')) {
+			return new HttpResponse(200, [], '{"access_token":"metrics-token","expires_in":3600}');
+		}
+
+		parse_str((string) parse_url($request->url, PHP_URL_QUERY), $query);
+		expect($query['metricnames'])->toBe('Percentage CPU,Available Memory Bytes')
+			->and(json_decode($request->body ?? '', true, 16, JSON_THROW_ON_ERROR)['resourceids'])->toBe([$vm . '1', $vm . '2']);
+
+		$point = static fn (string $name, int $value): array => [
+			'name'       => ['value' => $name],
+			'timeseries' => [['data' => [['timeStamp' => '2024-11-13T23:55:00Z', 'average' => $value]]]],
+		];
+		$first = [['name' => $failedName, 'errorCode' => 'InvalidSamplingType']];
+
+		if ($failedName !== 'Percentage CPU') {
+			$first[] = $point('Percentage CPU', 23);
+		}
+
+		return new HttpResponse(200, [], json_encode(['values' => [
+			['resourceid' => $vm . '1', 'value' => $first],
+			['resourceid' => $vm . '2', 'value' => [$point('Available Memory Bytes', 4096)]],
+		]], JSON_THROW_ON_ERROR));
+	});
+
+	$result = $driver->collect($account, cloud_az_cred(), $requests);
+	expect($result->requests)->toBe(1)
+		->and($driver->estimate($requests, 300, $account)->requestsPerCollection)->toBe(1)
+		->and(array_column($result->observations, 'value', 'resourceId'))
+		->toBe($failedName === 'Percentage CPU' ? [2 => 4096.0] : [1 => 23.0, 2 => 4096.0])
+		->and($result->error)->toBe($expected);
+})->with([
+	'other VM only' => [['value' => 'Available Memory Bytes'], null],
+	'selected'      => ['Percentage CPU', ErrorClass::Transient],
+	'unnamed'       => [null, ErrorClass::Transient],
+	'outside batch' => ['Disk Read Operations/Sec', ErrorClass::Transient],
+	'unknown'       => ['Unknown Metric', ErrorClass::Transient],
+]);
+
 it('keeps the first affordable Azure series in order across batch boundaries', function () {
 	$account = cloud_az_account(['monthly_ceiling' => 0.0864]);
 	$driver  = new AzureDriver(new RefusingTransport(), new FixedClock(CLOUD_AZ_NOW));
