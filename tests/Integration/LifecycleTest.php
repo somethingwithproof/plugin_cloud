@@ -274,6 +274,18 @@ it('stores credentials only as ciphertext and audits every account change', func
 		->and($state['tables']['plugin_cloud_audit'])->toBe(5);
 });
 
+it('dispatches poller_bottom once on main and in each remote connection mode', function () {
+	lifecycle('install');
+	lifecycle('enable');
+
+	expect(lifecycle('collector_dispatch')['result'])->toBe([
+		[1, 'online'],
+		[2, 'online'],
+		[2, 'offline'],
+		[2, 'recovery'],
+	]);
+});
+
 it('collects only what is due, owned, enabled, mapped, and leased', function () {
 	lifecycle('install');
 
