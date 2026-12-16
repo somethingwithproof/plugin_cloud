@@ -26,6 +26,10 @@ listing=$(tar -tf "$archive")
 
 while IFS= read -r path; do
 	case "$path" in
+		locales/build_gettext.sh)
+			printf 'Development script in release archive: %s\n' "$path" >&2
+			exit 1
+			;;
 		cloud_accounts.php|cloud_health.php|cloud_operator.php|index.php|poller_cloud.php|setup.php|ss_cloud.php|INFO|README.md|LICENSE|SECURITY.md) ;;
 		LICENSES/|LICENSES/*|cli/|cli/*|docs/|docs/*|include/|include/*|lib/|lib/*|locales/|locales/*|schema/|schema/*|templates/|templates/*) ;;
 		*)
@@ -35,12 +39,26 @@ while IFS= read -r path; do
 	esac
 done <<< "$listing"
 
-for required in INFO README.md LICENSE setup.php cloud_accounts.php cloud_health.php cloud_operator.php poller_cloud.php ss_cloud.php index.php cli/cloud.php; do
+for required in INFO README.md LICENSE setup.php cloud_accounts.php cloud_health.php cloud_operator.php poller_cloud.php ss_cloud.php index.php cli/cloud.php locales/po/cacti.pot; do
 	if ! grep -Fxq "$required" <<< "$listing"; then
 		printf 'Required release file is missing: %s\n' "$required" >&2
 		exit 1
 	fi
 done
+
+# Check the runtime catalogs against committed sources, even if an export
+# rule drops both files for a language.
+sources=$(git -C "$repo" ls-tree -r --name-only HEAD -- 'locales/po/')
+while IFS= read -r source; do
+	[[ $source == *.po ]] || continue
+	locale=${source##*/}
+	for path in "$source" "locales/LC_MESSAGES/${locale%.po}.mo"; do
+		if ! grep -Fxq "$path" <<< "$listing"; then
+			printf 'Missing release catalog: %s\n' "$path" >&2
+			exit 1
+		fi
+	done
+done <<< "$sources"
 
 version=$(tar -xOf "$archive" INFO | sed -n 's/^version[[:space:]]*=[[:space:]]*//p' | head -n 1)
 
