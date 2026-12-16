@@ -226,7 +226,11 @@ final class Collector {
 				$requests    += $inventory->requests;
 				$synced       = $this->resources->sync($account->id, $inventory, $this->leases, $this->holder);
 				$discovery    = $synced ? CollectionState::Ok : CollectionState::Partial;
-				$discoveredAt = $now;
+				if ($synced) {
+					$discoveredAt = $now;
+				} else {
+					Log::warning(sprintf('Account %d: inventory sync incomplete. Discovery will retry.', $account->id));
+				}
 
 				// Cacti's own reindex checks miss a replaced or renamed
 				// resource and a data query that had none.
@@ -266,6 +270,11 @@ final class Collector {
 		// A complete inventory can use the last request even when no metrics are due.
 		if ($discoveryWait > 0) {
 			$throttled = new CollectResult([], 0, $fit === [] ? null : ErrorClass::Throttled, $discoveryWait);
+		}
+
+		// Discovery or series sync may have outlasted the lease.
+		if ($throttled === null && $fit !== [] && !$this->leases->holds($account->id, $this->holder)) {
+			return;
 		}
 
 		$result = $throttled ?? ($fit === [] ? new CollectResult([], 0) : $driver->collect($account, $credential, $fit));

@@ -186,6 +186,7 @@ it('runs full discovery and collection for a leased account and records ok healt
 			],
 			'SELECT acquired_at FROM plugin_cloud_lease' => [['acquired_at' => 0]],
 			'SELECT COUNT(*) FROM plugin_cloud_lease'    => [['c' => 1]],
+			'SELECT holder = ? AND expires_at >= ?'      => [['held' => 1]],
 			'FROM plugin_cloud_health WHERE account_id = ?' => [],
 			'FROM plugin_cloud_secret WHERE account_id = ?' => [$vault['row']],
 			'FROM plugin_cloud_resource WHERE account_id = ? AND lifecycle != ?' => [
@@ -227,6 +228,60 @@ it('runs full discovery and collection for a leased account and records ok healt
 			->and(implode("\n", $sqls))->toContain('UPDATE plugin_cloud_lease SET expires_at = 0');
 	} finally {
 		@unlink($vault['keyFile']);
+	}
+});
+
+it('rejects incomplete inventory syncs without committing a partial lifecycle', function (string $failure) {
+	$clock = new FixedClock(1731542400);
+	$held  = $failure === 'lost lease' ? [1, 0] : [1, 1];
+	$GLOBALS['__cloud_db_rows'] = [
+		'FROM plugin_cloud_lease' => static function () use (&$held): array {
+			return [['held' => array_shift($held) ?? 0]];
+		},
+		'FROM plugin_cloud_resource WHERE account_id = ? AND lifecycle != ?' => $failure === 'lookup' ? false : [
+			['id' => 10, 'type' => 'droplet', 'provider_id' => 'gone', 'missing_count' => 2],
+		],
+	];
+	$GLOBALS['__cloud_db_fail'] = match ($failure) {
+		'upsert' => ['INSERT INTO plugin_cloud_resource'],
+		'retire' => ['UPDATE plugin_cloud_resource'],
+		default  => [],
+	};
+
+	$resources = new ResourceRepository(false, $clock);
+	$inventory = new Inventory([new CloudResource('droplet', 'present', 'Present')], 1);
+	$synced = $resources->sync(1, $inventory, new LeaseRepository(false, $clock), 'owner');
+	$sql = array_column($GLOBALS['__cloud_db_exec'], 'sql');
+	expect($synced)->toBeFalse()
+		->and($sql[0])->toBe('BEGIN')
+		->and(end($sql))->toBe('ROLLBACK')
+		->and($sql)->not->toContain('COMMIT');
+
+	if (in_array($failure, ['upsert', 'lookup'], true)) {
+		expect(implode("\n", $sql))->not->toContain('UPDATE plugin_cloud_resource');
+	}
+})->with(['upsert', 'lookup', 'retire', 'lost lease']);
+
+it('stops inventory writes if the transaction ends between resources', function () {
+	$clock = new FixedClock(1731542400);
+	$GLOBALS['__cloud_db_rows'] = ['FROM plugin_cloud_lease' => [['held' => 1]]];
+	$GLOBALS['__cloud_in_tx'] = [1, 0, 0];
+	try {
+		$inventory = new Inventory([
+			new CloudResource('droplet', 'first', 'First'),
+			new CloudResource('droplet', 'second', 'Second'),
+		], 1);
+		$resources = new ResourceRepository(false, $clock);
+		expect($resources->sync(1, $inventory, new LeaseRepository(false, $clock), 'owner'))->toBeFalse();
+		$writes = array_values(array_filter(
+			$GLOBALS['__cloud_db_exec'],
+			static fn (array $e): bool => str_contains($e['sql'], 'INSERT INTO plugin_cloud_resource')
+		));
+		expect($writes)->toHaveCount(1)
+			->and($writes[0]['log'])->toBeFalse()
+			->and(array_column($GLOBALS['__cloud_db_exec'], 'sql'))->not->toContain('COMMIT');
+	} finally {
+		$GLOBALS['__cloud_in_tx'] = [];
 	}
 });
 

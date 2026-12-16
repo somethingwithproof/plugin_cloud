@@ -304,6 +304,7 @@ it('collects only what is due, owned, enabled, mapped, and leased', function () 
 		->and($r['health_unchanged'])->toBeTrue()
 		->and($r['order_run1']['stopped_early'])->toBeTrue()
 		->and($r['order'])->toBe(['Second', 'Main'])
+		->and($r['after_expiry'])->toBe([])
 		// Over budget: the first series in stored order are read, the rest marked.
 		->and($r['budget_collected'])->toBe(['b1/m_a', 'b1/m_b'])
 		->and($r['budget_health'])->toEqual(['collection' => 'budget', 'series_total' => '3', 'series_read' => '2'])
@@ -322,7 +323,9 @@ it('collects only what is due, owned, enabled, mapped, and leased', function () 
 		->and($r['clock_boundary'])->toBe([])
 		->and($r['clock_metrics'])->toBe([['r1/remote_cpu'], ['Remote']])
 		->and($r['clock_recovery'])->toBe([['r1/remote_cpu', 'r1/remote_cpu'], ['Remote', 'Remote'], true, true])
-		->and($r['clock_order'])->toBe(['Late']);
+		->and($r['clock_order'])->toBe(['Late'])
+		->and($r['inventory_failure'])->toBe([['prior'], true, 'partial', true])
+		->and($r['inventory_retry'])->toBe(['ok', ['new' => 0, 'prior' => 1]]);
 });
 
 it('honours keep tables on uninstall when the runtime is refused', function () {

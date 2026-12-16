@@ -276,6 +276,7 @@ $result['health_unchanged'] = db_fetch_row_prepared(
 // Each discovery takes 300 s against a 100 s budget, so a run reaches one
 // account. The never-run account goes first, then the least recent.
 $second = flow_account('Second', 1, 'enabled');
+FlowDriver::$collected = array();
 FlowDriver::$order = array();
 FlowDriver::$clock = $flow_clock;
 FlowDriver::$tick  = 300;
@@ -284,6 +285,7 @@ $result['order_run1'] = flow_collector($flow_clock, 'h8')->run(1, 100);
 $flow_clock->advance(3700);
 flow_collector($flow_clock, 'h9')->run(1, 100);
 $result['order'] = FlowDriver::$order;
+$result['after_expiry'] = FlowDriver::$collected;
 FlowDriver::$clock = null;
 
 // Budget: a 1 percent share of DigitalOcean's limits allows two requests a
@@ -422,6 +424,48 @@ FlowDriver::$tick  = 100;
 FlowDriver::$order = array();
 flow_collector($flow_clock, 'after-correction')->run(2, 100);
 $result['clock_order'] = FlowDriver::$order;
+
+// A rejected missing-resource update must undo the preceding upsert.
+// A later successful discovery must count the absence exactly once.
+FlowDriver::$tick    = 0;
+FlowDriver::$clock   = null;
+FlowDriver::$present = array('prior');
+$inventoryAccount = flow_account('Inventory', 4, 'enabled');
+flow_collector($flow_clock, 'inventory-first')->run(4, 240);
+$inventoryRows = static fn (): array => db_fetch_assoc_prepared(
+	'SELECT provider_id, lifecycle, missing_count, last_seen FROM plugin_cloud_resource
+		WHERE account_id = ? ORDER BY provider_id',
+	array($inventoryAccount)
+);
+$before = $inventoryRows();
+$repo = new HealthRepository(false);
+$lastDiscovery = $repo->find($inventoryAccount)->discoveredAt;
+$flow_clock->advance(3700);
+FlowDriver::$present = array('new');
+if (!db_execute("CREATE TRIGGER cloud_test_inventory BEFORE UPDATE ON plugin_cloud_resource
+	FOR EACH ROW BEGIN
+		IF NEW.lifecycle = 'missing' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture refused update'; END IF;
+	END")) {
+	throw new RuntimeException('Could not install inventory failure fixture');
+}
+
+try {
+	flow_collector($flow_clock, 'inventory-failure')->run(4, 240);
+	$health = $repo->find($inventoryAccount);
+	$result['inventory_failure'] = [
+		array_column($before, 'provider_id'), $inventoryRows() === $before,
+		$health->discovery->value, $health->discoveredAt === $lastDiscovery,
+	];
+} finally {
+	db_execute('DROP TRIGGER cloud_test_inventory');
+}
+
+$flow_clock->advance(300);
+flow_collector($flow_clock, 'inventory-retry')->run(4, 240);
+$result['inventory_retry'] = [
+	$repo->find($inventoryAccount)->discovery->value,
+	array_map('intval', array_column($inventoryRows(), 'missing_count', 'provider_id')),
+];
 
 db_execute('DELETE FROM data_template_data WHERE local_data_id IN (900001, 900002)');
 unlink($flow_dir . '/token');

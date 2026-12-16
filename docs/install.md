@@ -34,6 +34,10 @@ Check the last collection and discovery times separately. If the last start is m
 
 The offline collector test uses five-minute collection and hourly discovery. A 300-second correction deferred collection. At 301 seconds the fixture collected the mapped metric without rediscovering. At 3,601 seconds it also refreshed inventory. Repeating the run immediately issued no further requests.
 
+### After an inventory sync failure
+
+If the collector logs `inventory sync incomplete`, check the database and poller logs. The collector keeps the previous inventory and last valid discovery time. The next eligible collection retries discovery after any provider pause. After a successful retry, check that the discovery time advances. A rolled-back update does not count toward retiring a missing resource.
+
 ## Before a provider pilot
 
 Review the [credential sources by provider](../README.md#supported-providers) and [installation settings](../README.md#install-and-configure). Preserve any existing vault key. Only create a key for a new vault.
