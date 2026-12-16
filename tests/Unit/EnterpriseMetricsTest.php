@@ -125,6 +125,7 @@ it('collects GCP Cloud SQL, HTTPS Load Balancer, and GCE guest-agent memory metr
 
 		$series = match (true) {
 			str_contains($filter, 'agent.googleapis.com/memory/percent_used') => [[
+				'metric'   => ['labels' => ['state' => 'used']],
 				'resource' => ['labels' => ['instance_id' => '1234567890123456789']],
 				'points'   => [['interval' => ['endTime' => '2024-11-13T23:55:00Z'], 'value' => ['doubleValue' => 71.4]]],
 			]],

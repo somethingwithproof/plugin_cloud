@@ -344,6 +344,56 @@ it('accepts empty GCE scope maps and no-results warnings', function (string $bod
 	'empty zone'    => ['{"items":{"zones/us-central1-a":{"warning":{"code":"NO_RESULTS_ON_PAGE"}}}}'],
 ]);
 
+it('offsets only Compute Engine query windows and keeps point and fetch times distinct (REQ-GCP-021)', function (int $interval) {
+	$account = cloud_gcp_account(['credential_source' => 'instance', 'collect_interval' => $interval]);
+	$clock   = new FixedClock(CLOUD_GCP_NOW);
+	$windows = [];
+
+	[$driver] = cloud_gcp_driver($account, static function (HttpRequest $req) use ($clock, &$windows): HttpResponse {
+		if ($req->url === GcpAuth::METADATA_URL) {
+			return new HttpResponse(200, [], json_encode(['access_token' => 'fixture', 'expires_in' => 1800], JSON_THROW_ON_ERROR));
+		}
+
+		parse_str((string) parse_url($req->url, PHP_URL_QUERY), $query);
+		$windows[] = [
+			strtotime($query['interval_startTime']),
+			strtotime($query['interval_endTime']),
+			$query['aggregation_alignmentPeriod'],
+		];
+		$clock->advance(2);
+
+		if (!str_contains($query['filter'], 'instance/cpu/utilization')) {
+			return new HttpResponse(200, [], '{}');
+		}
+
+		return new HttpResponse(200, [], json_encode(['timeSeries' => [[
+			'resource' => ['labels' => ['instance_id' => '1001']],
+			'points'   => [[
+				'interval' => ['endTime' => gmdate('c', CLOUD_GCP_NOW - 300)],
+				'value'    => ['doubleValue' => 0.25],
+			]],
+		]]], JSON_THROW_ON_ERROR));
+	}, $clock);
+
+	$metrics = [
+		'gce_cpu_pct', 'gce_net_in_Bps', 'gce_net_out_Bps', 'gce_pkt_in_ps', 'gce_pkt_out_ps',
+		'gce_dsk_rd_Bps', 'gce_dsk_wr_Bps', 'gce_dsk_rd_ops', 'gce_dsk_wr_ops',
+	];
+	$requests = array_map(static fn (string $metric) => new MetricRequest(1, GcpDriver::TYPE_INSTANCE, '1001', $metric), $metrics);
+	$requests[] = new MetricRequest(1, GcpDriver::TYPE_INSTANCE, '1001', 'gce_mem_used_pct');
+	$requests[] = new MetricRequest(2, GcpDriver::TYPE_CLOUDSQL, 'pg-main', 'csql_cpu_pct');
+	$requests[] = new MetricRequest(3, GcpDriver::TYPE_HTTPS_LB, 'lb-main', 'glb_req_ps');
+	$result = $driver->collect($account, new Secret(''), $requests);
+
+	$start = CLOUD_GCP_NOW - max(600, 2 * $interval);
+	expect($result->error)->toBeNull()
+		->and($result->observations)->toHaveCount(1)
+		->and($result->observations[0]->observedAt)->toBe(CLOUD_GCP_NOW - 300)
+		->and($result->observations[0]->fetchedAt)->toBe(CLOUD_GCP_NOW + 2)
+		->and(array_slice($windows, 0, 9))->toBe(array_fill(0, 9, [$start - 240, CLOUD_GCP_NOW - 240, $interval . 's']))
+		->and(array_slice($windows, 9))->toBe(array_fill(0, 3, [$start, CLOUD_GCP_NOW, $interval . 's']));
+})->with([60, 300, 900]);
+
 it('chunks GCP Monitoring instance filters server-side and reports executionErrors and unreachable partial failures', function () {
 	$account = cloud_gcp_account(['credential_source' => 'instance']);
 	$filters = [];
@@ -482,4 +532,43 @@ it('retains valid points but stops paging, chunking and reading other metrics on
 	'no delay specified'   => [[['code' => 8]], [], ErrorClass::Throttled, 0, 1],
 	'permission and quota' => [[['code' => 7], ['code' => 8]], ['retry-after' => '7200'], ErrorClass::Permission, 3600, 1],
 	'non-throttle error'   => [[['code' => 14]], ['retry-after' => '900'], ErrorClass::Transient, 0, 4],
+]);
+
+it('reads only used memory regardless of the order of Ops Agent states', function (array $states, ?float $expected) {
+	$account = cloud_gcp_account(['credential_source' => 'instance']);
+	[$driver, $http] = cloud_gcp_driver($account, static function (HttpRequest $req) use ($states): HttpResponse {
+		if ($req->url === GcpAuth::METADATA_URL) {
+			return new HttpResponse(200, [], json_encode(['access_token' => 'fixture', 'expires_in' => 1800], JSON_THROW_ON_ERROR));
+		}
+
+		$series = [];
+
+		foreach ($states as $state => $value) {
+			$series[] = [
+				'metric'   => ['labels' => $state === '' ? [] : ['state' => $state]],
+				'resource' => ['labels' => ['instance_id' => '1001']],
+				'points'   => [[
+					'interval' => ['endTime' => '2024-11-13T23:55:00Z'],
+					'value'    => ['doubleValue' => $value],
+				]],
+			];
+		}
+
+		return new HttpResponse(200, [], json_encode(['timeSeries' => $series], JSON_THROW_ON_ERROR));
+	});
+
+	$result = $driver->collect($account, new Secret(''), [
+		new MetricRequest(1, GcpDriver::TYPE_INSTANCE, '1001', 'gce_mem_used_pct'),
+	]);
+	parse_str((string) parse_url($http->sent[1]->url, PHP_URL_QUERY), $query);
+
+	expect($result->error)->toBeNull()
+		->and(array_column($result->observations, 'value'))->toBe($expected === null ? [] : [$expected])
+		->and($query['filter'])->toContain('metric.labels.state="used"', 'resource.labels.instance_id="1001"');
+})->with([
+	'free first'      => [['free' => 8, 'used' => 72, 'cached' => 20], 72.0],
+	'used first'      => [['used' => 72, 'free' => 8, 'cached' => 20], 72.0],
+	'zero used'       => [['cached' => 100, 'used' => 0], 0.0],
+	'no used series'  => [['cached' => 20, 'free' => 80], null],
+	'no state label'  => [['' => 71.4], null],
 ]);
