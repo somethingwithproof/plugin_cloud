@@ -110,6 +110,39 @@ it('defines plugin tables with the plugin prefix, a primary key, and no secret c
 	}
 });
 
+it('retries a migration when its version could not be saved', function () {
+	if (!function_exists('api_plugin_db_table_create')) {
+		function api_plugin_db_table_create(string $plugin, string $table, array $definition): void {
+			// The previous attempt already created the table.
+		}
+	}
+
+	$schema = new Schema(false);
+	$GLOBALS['__cloud_db_rows'] = [
+		'FROM settings'              => [['value' => '2']],
+		'information_schema.TABLES'  => [['COUNT(*)' => 1]],
+	];
+	$GLOBALS['__cloud_db_fail'] = ['REPLACE INTO settings'];
+	$GLOBALS['__cloud_log']     = [];
+
+	try {
+		expect($schema->migrate(3))->toBeFalse()
+			->and(array_column($GLOBALS['__cloud_log'], 'message'))->toContain('ERROR: Could not record schema version 3')
+			->and(array_column($GLOBALS['__cloud_log'], 'message'))->not->toContain('NOTE: Schema migrated to version 3');
+
+		$GLOBALS['__cloud_db_fail'] = [];
+		$GLOBALS['__cloud_db_exec'] = [];
+		expect($schema->migrate(3))->toBeTrue()
+			->and(array_column($GLOBALS['__cloud_db_exec'], 'params'))->toContain(['cloud_schema_version', '3'])
+			->and(array_column($GLOBALS['__cloud_log'], 'message'))->toContain('NOTE: Schema migrated to version 3');
+	} finally {
+		$GLOBALS['__cloud_db_fail'] = [];
+		$GLOBALS['__cloud_db_rows'] = [];
+		$GLOBALS['__cloud_db_exec'] = [];
+		$GLOBALS['__cloud_log']     = [];
+	}
+});
+
 it('detects missing PR hooks on a prior main 9-hook installation and supports schema upgrades', function () {
 	$mainHooks = [
 		'api_device_new',
