@@ -18,6 +18,7 @@
  */
 
 use Somethingwithproof\Cloud\Account;
+use Somethingwithproof\Cloud\DriverError;
 use Somethingwithproof\Cloud\ErrorClass;
 use Somethingwithproof\Cloud\FixedClock;
 use Somethingwithproof\Cloud\GcpAuth;
@@ -66,7 +67,7 @@ function cloud_gcp_keypair(): array {
 /**
  * @return array{GcpDriver, object{sent: list<HttpRequest>}}
  */
-function cloud_gcp_driver(Account $account, Closure $answer): array {
+function cloud_gcp_driver(Account $account, Closure $answer, ?FixedClock $clock = null): array {
 	$inner = new class ($answer) implements HttpTransport {
 		/** @var list<HttpRequest> */
 		public array $sent = [];
@@ -97,8 +98,25 @@ function cloud_gcp_driver(Account $account, Closure $answer): array {
 		}
 	};
 
-	return [new GcpDriver($guard, new FixedClock(CLOUD_GCP_NOW)), $inner];
+	return [new GcpDriver($guard, $clock ?? new FixedClock(CLOUD_GCP_NOW)), $inner];
 }
+
+it('passes a metadata token throttle deadline to discovery without listing instances', function () {
+	$account = cloud_gcp_account(['credential_source' => 'instance']);
+	$clock   = new FixedClock(CLOUD_GCP_NOW);
+	[$driver, $http] = cloud_gcp_driver($account, static function () use ($clock): HttpResponse {
+		$clock->advance(12);
+
+		return new HttpResponse(429, ['retry-after' => gmdate(DATE_RFC7231, CLOUD_GCP_NOW + 732)], '{}');
+	}, $clock);
+
+	expect(fn () => $driver->discover($account, new Secret('')))->toThrow(function (DriverError $error) {
+		expect($error->errorClass)->toBe(ErrorClass::Throttled)
+			->and($error->retryAfter)->toBe(720);
+	});
+	expect($http->sent)->toHaveCount(1)
+		->and($http->sent[0]->url)->toBe(GcpAuth::METADATA_URL);
+});
 
 it('builds and verifies RS256 service-account JWT assertions with ext-openssl', function () {
 	$pair = cloud_gcp_keypair();

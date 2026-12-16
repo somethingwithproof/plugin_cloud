@@ -144,6 +144,7 @@ final class GcpAuth {
 		array $keyDoc,
 		string $scope,
 		int $now,
+		?Clock $clock = null,
 	): array {
 		$email   = is_string($keyDoc['client_email'] ?? null) ? trim($keyDoc['client_email']) : '';
 		$pem     = is_string($keyDoc['private_key'] ?? null) ? $keyDoc['private_key'] : '';
@@ -168,7 +169,7 @@ final class GcpAuth {
 			throw DriverError::fromTransport($e);
 		}
 
-		return self::parseTokenResponse($response, $now);
+		return self::parseTokenResponse($response, $now, $clock);
 	}
 
 	/**
@@ -177,7 +178,7 @@ final class GcpAuth {
 	 * @return array{token: Secret, expiresAt: int}
 	 * @throws DriverError
 	 */
-	public static function fetchMetadataToken(HttpTransport $http, int $now): array {
+	public static function fetchMetadataToken(HttpTransport $http, int $now, ?Clock $clock = null): array {
 		try {
 			$response = $http->send(new HttpRequest(
 				'GET',
@@ -194,14 +195,14 @@ final class GcpAuth {
 			throw DriverError::fromTransport($e);
 		}
 
-		return self::parseTokenResponse($response, $now);
+		return self::parseTokenResponse($response, $now, $clock);
 	}
 
 	/**
 	 * @return array{token: Secret, expiresAt: int}
 	 * @throws DriverError
 	 */
-	private static function parseTokenResponse(HttpResponse $response, int $now): array {
+	private static function parseTokenResponse(HttpResponse $response, int $now, ?Clock $clock): array {
 		if ($response->status !== 200) {
 			$class = match (true) {
 				$response->status === 400 || $response->status === 401 => ErrorClass::Auth,
@@ -211,7 +212,12 @@ final class GcpAuth {
 				default                                                => ErrorClass::Malformed,
 			};
 
-			throw new DriverError($class, 'HTTP ' . $response->status);
+			// Token expiry uses the start time. A retry deadline is relative to the response.
+			throw new DriverError(
+				$class,
+				'HTTP ' . $response->status,
+				$class === ErrorClass::Throttled ? $response->retryAfter($clock?->now() ?? $now) : 0
+			);
 		}
 
 		try {

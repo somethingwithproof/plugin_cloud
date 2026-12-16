@@ -348,7 +348,7 @@ final class DigitalOceanDriver implements ProviderDriver {
 			throw new DriverError(
 				$class,
 				'HTTP ' . $response->status,
-				$class === ErrorClass::Throttled ? $this->retryAfter($response) : 0
+				$class === ErrorClass::Throttled ? $response->retryAfter($this->clock->now()) : 0
 			);
 		}
 
@@ -365,18 +365,6 @@ final class DigitalOceanDriver implements ProviderDriver {
 		}
 
 		return $body;
-	}
-
-	/**
-	 * Retry-After as seconds or an HTTP date, bounded; 0 when absent.
-	 */
-	private function retryAfter(HttpResponse $response): int {
-		$value = trim($response->header('retry-after'));
-		$wait  = ctype_digit($value)
-			? (int) $value
-			: (($at = strtotime($value)) !== false && $value !== '' ? $at - $this->clock->now() : 0);
-
-		return max(0, min(self::MAX_WAIT, $wait));
 	}
 
 	/**

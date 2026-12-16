@@ -89,6 +89,7 @@ final class AzureAuth {
 		#[\SensitiveParameter] string $clientSecret,
 		string $scope,
 		int $now,
+		?Clock $clock = null,
 	): array {
 		if (
 			preg_match(self::UUID_RE, $tenantId) !== 1
@@ -116,7 +117,7 @@ final class AzureAuth {
 			throw DriverError::fromTransport($e);
 		}
 
-		return self::parseTokenResponse($response, $now);
+		return self::parseTokenResponse($response, $now, $clock);
 	}
 
 	/**
@@ -130,6 +131,7 @@ final class AzureAuth {
 		string $resource,
 		int $now,
 		?string $clientId = null,
+		?Clock $clock = null,
 	): array {
 		$query = [
 			'api-version' => '2018-02-01',
@@ -161,14 +163,14 @@ final class AzureAuth {
 			throw DriverError::fromTransport($e);
 		}
 
-		return self::parseTokenResponse($response, $now);
+		return self::parseTokenResponse($response, $now, $clock);
 	}
 
 	/**
 	 * @return array{token: Secret, expiresAt: int}
 	 * @throws DriverError
 	 */
-	private static function parseTokenResponse(HttpResponse $response, int $now): array {
+	private static function parseTokenResponse(HttpResponse $response, int $now, ?Clock $clock): array {
 		if ($response->status !== 200) {
 			$class = match (true) {
 				$response->status === 400 || $response->status === 401 => ErrorClass::Auth,
@@ -178,7 +180,12 @@ final class AzureAuth {
 				default                                                => ErrorClass::Malformed,
 			};
 
-			throw new DriverError($class, 'HTTP ' . $response->status);
+			// Token expiry uses the start time. A retry deadline is relative to the response.
+			throw new DriverError(
+				$class,
+				'HTTP ' . $response->status,
+				$class === ErrorClass::Throttled ? $response->retryAfter($clock?->now() ?? $now) : 0
+			);
 		}
 
 		try {
