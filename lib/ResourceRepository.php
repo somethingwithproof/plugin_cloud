@@ -51,15 +51,55 @@ final class ResourceRepository {
 	 * @return bool true when all inventory updates completed under the lease
 	 */
 	public function sync(int $accountId, Inventory $inventory, LeaseRepository $leases, string $holder): bool {
+		$started   = false;
+		$committed = false;
+
+		try {
+			$started = db_begin_transaction($this->connection);
+			if (!$started || !$leases->holdsForUpdate($accountId, $holder)) {
+				return false;
+			}
+
+			if (!$this->writeInventory($accountId, $inventory, $holder)
+				|| !$leases->holdsForUpdate($accountId, $holder)
+				|| !$this->inTransaction()) {
+				return false;
+			}
+
+			// Cacti 1.2.31 checks the default connection when committing.
+			$committed = $this->connection === false
+				? db_commit_transaction(false) === true
+				: $this->connection->commit();
+
+			return $committed;
+		} catch (\PDOException) {
+			return false;
+		} finally {
+			if ($started && !$committed && $this->inTransaction()) {
+				db_rollback_transaction($this->connection);
+			}
+		}
+	}
+
+	/** @phpstan-impure */
+	private function inTransaction(): bool {
+		return (int) db_fetch_cell_prepared('SELECT @@in_transaction', [], '', false, $this->connection) === 1;
+	}
+
+	/**
+	 * Count absences only in a complete inventory. Like series sync, disable
+	 * core retries so a deadlock cannot replay a write outside the transaction.
+	 */
+	private function writeInventory(int $accountId, Inventory $inventory, string $holder): bool {
 		$now  = $this->clock->now();
 		$seen = [];
 
 		foreach ($inventory->resources as $resource) {
-			if (!$leases->holds($accountId, $holder)) {
+			if (!$this->inTransaction()) {
 				return false;
 			}
 
-			db_execute_prepared('INSERT INTO plugin_cloud_resource
+			$written = db_execute_prepared('INSERT INTO plugin_cloud_resource
 					(account_id, type, provider_id, name, region, lifecycle, missing_count, first_seen, last_seen)
 				SELECT ?, ?, ?, ?, ?, ?, 0, ?, ? FROM plugin_cloud_lease l
 					WHERE l.account_id = ? AND l.holder = ? AND l.expires_at >= ?
@@ -67,34 +107,49 @@ final class ResourceRepository {
 					missing_count = 0, last_seen = VALUES(last_seen)', [
 				$accountId, $resource->type, $resource->providerId, $resource->name, $resource->region,
 				Lifecycle::Active->value, $now, $now, $accountId, $holder, $now,
-			], true, $this->connection);
+			], false, $this->connection);
+			if ($written === false) {
+				return false;
+			}
 
 			$seen[$resource->type . "\0" . $resource->providerId] = true;
 		}
 
-		if (!$leases->holds($accountId, $holder)) {
+		if (!$this->inTransaction()) {
 			return false;
 		}
 
-		foreach (Row::rows(db_fetch_assoc_prepared(
+		$rows = db_fetch_assoc_prepared(
 			'SELECT id, type, provider_id, missing_count FROM plugin_cloud_resource WHERE account_id = ? AND lifecycle != ?',
 			[$accountId, Lifecycle::Deleted->value],
-			true,
+			false,
 			$this->connection
-		)) as $row) {
+		);
+		if (!is_array($rows)) {
+			return false;
+		}
+
+		foreach (Row::rows($rows) as $row) {
 			if (isset($seen[Row::string($row, 'type') . "\0" . Row::string($row, 'provider_id')])) {
 				continue;
 			}
 
+			if (!$this->inTransaction()) {
+				return false;
+			}
+
 			$missing = Row::int($row, 'missing_count', 0, 0) + 1;
 
-			db_execute_prepared('UPDATE plugin_cloud_resource r INNER JOIN plugin_cloud_lease l
+			$written = db_execute_prepared('UPDATE plugin_cloud_resource r INNER JOIN plugin_cloud_lease l
 					ON l.account_id = r.account_id AND l.holder = ? AND l.expires_at >= ?
 				SET r.missing_count = ?, r.lifecycle = ? WHERE r.id = ?', [
 				$holder, $now, $missing,
 				($missing >= self::DELETE_AFTER ? Lifecycle::Deleted : Lifecycle::Missing)->value,
 				Row::int($row, 'id'),
-			], true, $this->connection);
+			], false, $this->connection);
+			if ($written === false) {
+				return false;
+			}
 		}
 
 		return true;

@@ -86,6 +86,8 @@ final class LeaseRepository {
 	 * selected by its key alone, so it is locked whoever holds it. Unlogged,
 	 * so core does not retry it after a deadlock outside the transaction;
 	 * a failed read counts as not held.
+	 *
+	 * @phpstan-impure The clock can pass the expiry even while the row is locked.
 	 */
 	public function holdsForUpdate(int $accountId, string $holder): bool {
 		return (int) db_fetch_cell_prepared(
