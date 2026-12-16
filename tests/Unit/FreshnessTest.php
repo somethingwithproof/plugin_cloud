@@ -96,3 +96,28 @@ it('pins health rows with unknown states', function () {
 		->and($health->runDuration)->toBe(0.0)
 		->and(\Somethingwithproof\Cloud\AccountHealth::fromRow(['account_id' => '']))->toBeNull();
 });
+
+it('ages Compute Engine points by sampling period, publication delay and account interval', function (int $interval) {
+	$now   = 1_800_000_000;
+	$fresh = new FreshnessEvaluator(new FixedClock($now));
+	$age   = 60 + 240 + $interval;
+	$state = static fn (int $seconds) => $fresh->state(new Observation(1, 'gce_cpu_pct', 0.0, $now - $seconds, $now), 'ok', $interval);
+
+	expect($state(240))->toBe('current')
+		->and($state($age))->toBe('current')
+		->and($state($age + 1))->toBe('delayed')
+		->and($state(2 * $age))->toBe('delayed')
+		->and($state(2 * $age + 1))->toBe('stale')
+		->and($state(-121))->toBe('clock_skew')
+		->and($fresh->state(new Observation(1, 'gce_cpu_pct', null, $now, $now), 'ok', $interval))->toBe('unknown')
+		->and($fresh->state(new Observation(1, 'gce_cpu_pct', 1.0, $now, $now), 'budget', $interval))->toBe('budget');
+})->with([60, 300, 900]);
+
+it('keeps the account freshness window for metrics outside the Compute Engine timing policy', function (string $metric) {
+	$now   = 1_800_000_000;
+	$fresh = new FreshnessEvaluator(new FixedClock($now));
+
+	expect($fresh->state(new Observation(1, $metric, 0.0, $now - 120, $now), 'ok', 60))->toBe('current')
+		->and($fresh->state(new Observation(1, $metric, 0.0, $now - 121, $now), 'ok', 60))->toBe('delayed')
+		->and($fresh->state(new Observation(1, $metric, 0.0, $now - 241, $now), 'ok', 60))->toBe('stale');
+})->with(['gce_mem_used_pct', 'csql_cpu_pct', 'glb_req_ps', 'azvm_cpu_pct', 'do_mem_free']);

@@ -45,18 +45,23 @@ final class FreshnessEvaluator {
 
 	/**
 	 * The state of a cached datapoint as the health page counts it and the
-	 * script server serves it. No catalog metric documents a period yet
-	 * (#16), so the account's collection interval stands in for it.
+	 * script server serves it. Without catalog timing, the collection
+	 * interval stands in for the period with no extra publication delay.
 	 *
 	 * @return string a Freshness value, 'unknown', or the cache status
 	 */
 	public function state(Observation $observation, string $status, int $collectInterval): string {
-		return match (true) {
-			// A recent datapoint without a value is still no measurement.
-			$observation->value === null => 'unknown',
-			$status === 'ok'             => $this->evaluate($observation, $collectInterval, 0, $collectInterval)->value,
-			default                      => $status,
-		};
+		if ($observation->value === null) {
+			return 'unknown';
+		}
+
+		if ($status !== 'ok') {
+			return $status;
+		}
+
+		$timing = GcpDriver::metricTiming($observation->metric);
+
+		return $this->evaluate($observation, $timing['period'] ?? $collectInterval, $timing['delay'] ?? 0, $collectInterval)->value;
 	}
 
 	/**

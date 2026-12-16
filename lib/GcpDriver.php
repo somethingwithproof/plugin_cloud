@@ -101,6 +101,9 @@ final class GcpDriver implements ProviderDriver {
 		self::TYPE_HTTPS_LB => '/^[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?$/',
 	];
 
+	/** The Ops Agent returns one memory percentage per state. */
+	private const MEMORY_PERCENT = 'agent.googleapis.com/memory/percent_used';
+
 	/**
 	 * Metric catalog from docs/research/metric-catalogs.md.
 	 * Row format: [resourceType, metricType, aligner, reducer, convert, resourceLabel].
@@ -109,7 +112,7 @@ final class GcpDriver implements ProviderDriver {
 	 */
 	private const METRICS = [
 		'gce_cpu_pct'      => [self::TYPE_INSTANCE, 'compute.googleapis.com/instance/cpu/utilization', 'ALIGN_MEAN', null, 'percent', 'instance_id'],
-		'gce_mem_used_pct' => [self::TYPE_INSTANCE, 'agent.googleapis.com/memory/percent_used', 'ALIGN_MEAN', null, 'value', 'instance_id'],
+		'gce_mem_used_pct' => [self::TYPE_INSTANCE, self::MEMORY_PERCENT, 'ALIGN_MEAN', null, 'value', 'instance_id'],
 		'gce_net_in_Bps'   => [self::TYPE_INSTANCE, 'compute.googleapis.com/instance/network/received_bytes_count', 'ALIGN_RATE', 'REDUCE_SUM', 'value', 'instance_id'],
 		'gce_net_out_Bps'  => [self::TYPE_INSTANCE, 'compute.googleapis.com/instance/network/sent_bytes_count', 'ALIGN_RATE', 'REDUCE_SUM', 'value', 'instance_id'],
 		'gce_pkt_in_ps'    => [self::TYPE_INSTANCE, 'compute.googleapis.com/instance/network/received_packets_count', 'ALIGN_RATE', 'REDUCE_SUM', 'value', 'instance_id'],
@@ -133,6 +136,20 @@ final class GcpDriver implements ProviderDriver {
 	 */
 	public static function metricCatalog(): array {
 		return self::METRICS;
+	}
+
+	/**
+	 * Compute Engine sampling and publication times in seconds, shared by
+	 * the query window and cache freshness (docs/research/metric-catalogs.md).
+	 *
+	 * @return array{period: int, delay: int}|null
+	 */
+	public static function metricTiming(string $metric): ?array {
+		return match ($metric) {
+			'gce_cpu_pct', 'gce_net_in_Bps', 'gce_net_out_Bps', 'gce_pkt_in_ps', 'gce_pkt_out_ps',
+			'gce_dsk_rd_Bps', 'gce_dsk_wr_Bps', 'gce_dsk_rd_ops', 'gce_dsk_wr_ops' => ['period' => 60, 'delay' => 240],
+			default => null,
+		};
 	}
 
 	/**
@@ -448,10 +465,7 @@ final class GcpDriver implements ProviderDriver {
 
 		$now          = $this->clock->now();
 		$alignment    = max(60, $account->collectInterval);
-		$endTime      = $now;
-		$startTime    = $endTime - max($alignment * 2, 600);
-		$startIso     = gmdate('Y-m-d\TH:i:s\Z', $startTime);
-		$endIso       = gmdate('Y-m-d\TH:i:s\Z', $endTime);
+		$window       = max($alignment * 2, 600);
 		$alignStr     = $alignment . 's';
 		$observations = [];
 		$sent         = 0;
@@ -461,6 +475,10 @@ final class GcpDriver implements ProviderDriver {
 
 		foreach ($byMetric as $metricName => $wantedByResource) {
 			[, $metricType, $aligner, $reducer, $convert, $resourceLabel] = self::METRICS[$metricName];
+			$endTime  = $now - (self::metricTiming($metricName)['delay'] ?? 0);
+			$startIso = gmdate('Y-m-d\TH:i:s\Z', $endTime - $window);
+			$endIso   = gmdate('Y-m-d\TH:i:s\Z', $endTime);
+
 			/** @var array<string, array{int, float}> $latest */
 			$latest  = [];
 			$stopped = false;
@@ -514,6 +532,14 @@ final class GcpDriver implements ProviderDriver {
 					foreach ($seriesList as $series) {
 						if (!is_array($series)) {
 							continue;
+						}
+
+						if ($metricType === self::MEMORY_PERCENT) {
+							$metric = $series['metric'] ?? null;
+
+							if (!is_array($metric) || !is_array($metric['labels'] ?? null) || ($metric['labels']['state'] ?? null) !== 'used') {
+								continue;
+							}
 						}
 
 						$labels     = is_array($series['resource'] ?? null) && is_array($series['resource']['labels'] ?? null)
@@ -677,7 +703,13 @@ final class GcpDriver implements ProviderDriver {
 		}
 
 		$selectorValues = array_values(array_unique($selectorValues));
-		$base           = 'metric.type="' . $metricType . '" AND resource.labels.project_id="' . $project . '"';
+		$base           = 'metric.type="' . $metricType . '"';
+
+		if ($metricType === self::MEMORY_PERCENT) {
+			$base .= ' AND metric.labels.state="used"';
+		}
+
+		$base .= ' AND resource.labels.project_id="' . $project . '"';
 
 		if (count($selectorValues) === 1) {
 			return $base . ' AND resource.labels.' . $resourceLabel . '="' . $selectorValues[0] . '"';
