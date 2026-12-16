@@ -286,27 +286,40 @@ final class GcpDriver implements ProviderDriver {
 				self::COMPUTE_HOST,
 				'/compute/v1/projects/' . $project . '/aggregated/instances',
 				$query,
-				$token
+				$token,
+				preserveObjects: true
 			);
 			$requests++;
 
-			$items = is_array($body['items'] ?? null) ? $body['items'] : [];
+			$items = self::inventoryScopes($body);
 
 			foreach ($items as $scopeKey => $zoneBlock) {
-				if (!is_array($zoneBlock) || !is_array($zoneBlock['instances'] ?? null)) {
-					continue;
+				if (!$zoneBlock instanceof \stdClass) {
+					throw new DriverError(ErrorClass::Malformed, 'invalid GCE inventory scope');
+				}
+
+				if (isset($zoneBlock->warning)) {
+					self::checkInventoryWarning($zoneBlock->warning, isset($zoneBlock->instances));
+
+					if (!isset($zoneBlock->instances)) {
+						continue;
+					}
+				}
+
+				if (!is_array($zoneBlock->instances ?? null)) {
+					throw new DriverError(ErrorClass::Malformed, 'invalid GCE instance list');
 				}
 
 				$zone = str_starts_with((string) $scopeKey, 'zones/') ? substr((string) $scopeKey, 6) : '';
 
-				foreach ($zoneBlock['instances'] as $instance) {
-					if (!is_array($instance)) {
-						continue;
+				foreach ($zoneBlock->instances as $instance) {
+					if (!$instance instanceof \stdClass) {
+						throw new DriverError(ErrorClass::Malformed, 'invalid GCE instance');
 					}
 
-					$rawId = $instance['id'] ?? null;
+					$rawId = $instance->id ?? null;
 					$id    = is_int($rawId) ? (string) $rawId : (is_string($rawId) ? trim($rawId) : '');
-					$name  = is_string($instance['name'] ?? null) ? trim($instance['name']) : $id;
+					$name  = is_string($instance->name ?? null) ? trim($instance->name) : $id;
 
 					if (preg_match(self::INSTANCE_ID_RE, $id) !== 1) {
 						throw new DriverError(ErrorClass::Malformed, 'invalid GCE instance id');
@@ -316,7 +329,13 @@ final class GcpDriver implements ProviderDriver {
 				}
 			}
 
-			$next = is_string($body['nextPageToken'] ?? null) ? trim($body['nextPageToken']) : '';
+			$next = $body['nextPageToken'] ?? '';
+
+			if (!is_string($next)) {
+				throw new DriverError(ErrorClass::Malformed, 'invalid GCE inventory page token');
+			}
+
+			$next = trim($next);
 
 			if ($next === '') {
 				return new Inventory($resources, $requests);
@@ -326,6 +345,65 @@ final class GcpDriver implements ProviderDriver {
 		}
 
 		throw new DriverError(ErrorClass::Malformed, 'GCE instances.aggregatedList exceeded max pages');
+	}
+
+	/**
+	 * A partial list cannot safely replace an account's previous inventory.
+	 *
+	 * @param array<array-key, mixed> $body aggregatedList response
+	 * @return array<array-key, mixed> resources and warnings keyed by scope
+	 * @throws DriverError
+	 */
+	private static function inventoryScopes(array $body): array {
+		if (isset($body['error'])) {
+			throw new DriverError(ErrorClass::Malformed, 'GCE inventory contains an error');
+		}
+
+		$unreachable = $body['unreachables'] ?? [];
+
+		if (!is_array($unreachable)) {
+			throw new DriverError(ErrorClass::Malformed, 'invalid GCE unreachable scopes');
+		}
+
+		if ($unreachable !== []) {
+			throw new DriverError(ErrorClass::Transient, 'GCE inventory has unreachable scopes');
+		}
+
+		if (isset($body['warning'])) {
+			self::checkInventoryWarning($body['warning'], isset($body['items']));
+
+			if (!isset($body['items'])) {
+				return [];
+			}
+		}
+
+		$items = $body['items'] ?? null;
+
+		if (!$items instanceof \stdClass) {
+			throw new DriverError(ErrorClass::Malformed, 'invalid GCE inventory scope map');
+		}
+
+		return get_object_vars($items);
+	}
+
+	/**
+	 * An empty page or zone may report a warning instead of instances.
+	 *
+	 * @throws DriverError
+	 */
+	private static function checkInventoryWarning(mixed $warning, bool $hasResults): void {
+		if (!$warning instanceof \stdClass || !is_string($warning->code ?? null)) {
+			throw new DriverError(ErrorClass::Malformed, 'invalid GCE inventory warning');
+		}
+
+		if ($warning->code === 'NO_RESULTS_ON_PAGE') {
+			return;
+		}
+
+		// Informational warnings can accompany complete results.
+		if (!$hasResults || in_array($warning->code, ['PARTIAL_SUCCESS', 'UNREACHABLE', 'LIST_OVERHEAD_QUOTA_EXCEED'], true)) {
+			throw new DriverError(ErrorClass::Transient, 'GCE inventory is incomplete');
+		}
 	}
 
 	/**
@@ -716,7 +794,7 @@ final class GcpDriver implements ProviderDriver {
 	 * @return array{array<array-key, mixed>, HttpResponse} decoded page and its response headers
 	 * @throws DriverError
 	 */
-	private function getJson(string $host, string $path, array $query, Secret $token): array {
+	private function getJson(string $host, string $path, array $query, Secret $token, bool $preserveObjects = false): array {
 		$url = 'https://' . $host . $path . '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
 
 		try {
@@ -735,9 +813,13 @@ final class GcpDriver implements ProviderDriver {
 		DriverError::checkHttpStatus($response, $this->clock);
 
 		try {
-			$decoded = json_decode($response->body, true, 64, JSON_THROW_ON_ERROR);
+			$decoded = json_decode($response->body, !$preserveObjects, 64, JSON_THROW_ON_ERROR);
 		} catch (\JsonException) {
 			throw new DriverError(ErrorClass::Malformed, 'GCP response is not JSON');
+		}
+
+		if ($decoded instanceof \stdClass) {
+			return [get_object_vars($decoded), $response];
 		}
 
 		if (!is_array($decoded)) {

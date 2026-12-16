@@ -847,6 +847,41 @@ final class AwsDriver implements ProviderDriver {
 	}
 
 	/**
+	 * A present empty list is valid. A missing or malformed list must not
+	 * make a previous inventory look empty during resource reconciliation.
+	 *
+	 * @throws DriverError
+	 */
+	private static function inventoryRows(\SimpleXMLElement $parent, string $listName, string $itemName): \SimpleXMLElement {
+		$list = $parent->{$listName};
+
+		if (count($list) !== 1 || trim((string) $list) !== '' || count($list->children()) !== count($list->{$itemName})) {
+			throw new DriverError(ErrorClass::Malformed, 'invalid AWS inventory list ' . $listName);
+		}
+
+		return $list->{$itemName};
+	}
+
+	/**
+	 * Only an absent or empty continuation field ends a page sequence.
+	 *
+	 * @throws DriverError
+	 */
+	private static function inventoryToken(\SimpleXMLElement $parent, string $name): string {
+		if (!isset($parent->{$name})) {
+			return '';
+		}
+
+		$token = $parent->{$name};
+
+		if (count($token) !== 1 || count($token->children()) !== 0) {
+			throw new DriverError(ErrorClass::Malformed, 'invalid AWS inventory continuation');
+		}
+
+		return trim((string) $token);
+	}
+
+	/**
 	 * @param array{accessKey: string, secretKey: Secret, sessionToken: ?Secret} $creds
 	 * @return array{list<CloudResource>, int}
 	 * @throws DriverError
@@ -866,44 +901,42 @@ final class AwsDriver implements ProviderDriver {
 			$xml = $this->postQuery('ec2.' . $region . '.amazonaws.com', $region, 'ec2', $params, $creds);
 			$requests++;
 
-			if (isset($xml->reservationSet->item)) {
-				foreach ($xml->reservationSet->item as $reservation) {
-					if (!isset($reservation->instancesSet->item)) {
+			if ($xml->getName() !== 'DescribeInstancesResponse') {
+				throw new DriverError(ErrorClass::Malformed, 'unexpected EC2 inventory response');
+			}
+
+			foreach (self::inventoryRows($xml, 'reservationSet', 'item') as $reservation) {
+				foreach (self::inventoryRows($reservation, 'instancesSet', 'item') as $instance) {
+					$id    = trim((string) ($instance->instanceId ?? ''));
+					$state = trim((string) ($instance->instanceState->name ?? ''));
+
+					if ($state === 'terminated') {
 						continue;
 					}
 
-					foreach ($reservation->instancesSet->item as $instance) {
-						$id    = trim((string) ($instance->instanceId ?? ''));
-						$state = trim((string) ($instance->instanceState->name ?? ''));
+					if (preg_match(self::ID_PATTERNS[self::TYPE_EC2], $id) !== 1) {
+						throw new DriverError(ErrorClass::Malformed, 'invalid EC2 instance id');
+					}
 
-						if ($id === '' || $state === 'terminated') {
-							continue;
-						}
+					$name = $id;
 
-						if (preg_match(self::ID_PATTERNS[self::TYPE_EC2], $id) !== 1) {
-							throw new DriverError(ErrorClass::Malformed, 'invalid EC2 instance id');
-						}
+					if (isset($instance->tagSet->item)) {
+						foreach ($instance->tagSet->item as $tag) {
+							if (trim((string) ($tag->key ?? '')) === 'Name') {
+								$val = trim((string) ($tag->value ?? ''));
 
-						$name = $id;
-
-						if (isset($instance->tagSet->item)) {
-							foreach ($instance->tagSet->item as $tag) {
-								if (trim((string) ($tag->key ?? '')) === 'Name') {
-									$val = trim((string) ($tag->value ?? ''));
-
-									if ($val !== '') {
-										$name = $val;
-									}
+								if ($val !== '') {
+									$name = $val;
 								}
 							}
 						}
-
-						$resources[] = new CloudResource(self::TYPE_EC2, $region . '/' . $id, $name, $region);
 					}
+
+					$resources[] = new CloudResource(self::TYPE_EC2, $region . '/' . $id, $name, $region);
 				}
 			}
 
-			$nextToken = trim((string) ($xml->nextToken ?? ''));
+			$nextToken = self::inventoryToken($xml, 'nextToken');
 
 			if ($nextToken === '') {
 				return [$resources, $requests];
@@ -935,23 +968,21 @@ final class AwsDriver implements ProviderDriver {
 
 			$result = $xml->DescribeDBInstancesResult ?? null;
 
-			if ($result instanceof \SimpleXMLElement && isset($result->DBInstances->DBInstance)) {
-				foreach ($result->DBInstances->DBInstance as $db) {
-					$id = trim((string) ($db->DBInstanceIdentifier ?? ''));
-
-					if ($id === '') {
-						continue;
-					}
-
-					if (preg_match(self::ID_PATTERNS[self::TYPE_RDS], $id) !== 1) {
-						throw new DriverError(ErrorClass::Malformed, 'invalid RDS instance identifier');
-					}
-
-					$resources[] = new CloudResource(self::TYPE_RDS, $region . '/' . $id, $id, $region);
-				}
+			if ($xml->getName() !== 'DescribeDBInstancesResponse' || !$result instanceof \SimpleXMLElement || count($result) !== 1) {
+				throw new DriverError(ErrorClass::Malformed, 'missing AWS DescribeDBInstances result');
 			}
 
-			$marker = $result instanceof \SimpleXMLElement ? trim((string) ($result->Marker ?? '')) : '';
+			foreach (self::inventoryRows($result, 'DBInstances', 'DBInstance') as $db) {
+				$id = trim((string) ($db->DBInstanceIdentifier ?? ''));
+
+				if (preg_match(self::ID_PATTERNS[self::TYPE_RDS], $id) !== 1) {
+					throw new DriverError(ErrorClass::Malformed, 'invalid RDS instance identifier');
+				}
+
+				$resources[] = new CloudResource(self::TYPE_RDS, $region . '/' . $id, $id, $region);
+			}
+
+			$marker = self::inventoryToken($result, 'Marker');
 
 			if ($marker === '') {
 				return [$resources, $requests];
@@ -989,21 +1020,23 @@ final class AwsDriver implements ProviderDriver {
 
 			$result = $xml->DescribeLoadBalancersResult ?? null;
 
-			if ($result instanceof \SimpleXMLElement && isset($result->LoadBalancers->member)) {
-				foreach ($result->LoadBalancers->member as $lb) {
-					$arn  = trim((string) ($lb->LoadBalancerArn ?? ''));
-					$name = trim((string) ($lb->LoadBalancerName ?? ''));
-
-					if (preg_match('/:loadbalancer\/((?:app|net|gwy)\/[A-Za-z0-9-]{1,64}\/[0-9a-f]{16})$/', $arn, $m) !== 1) {
-						continue;
-					}
-
-					$dimId       = $m[1];
-					$resources[] = new CloudResource(self::TYPE_ELB, $region . '/' . $dimId, $name !== '' ? $name : $dimId, $region);
-				}
+			if ($xml->getName() !== 'DescribeLoadBalancersResponse' || !$result instanceof \SimpleXMLElement || count($result) !== 1) {
+				throw new DriverError(ErrorClass::Malformed, 'missing AWS DescribeLoadBalancers result');
 			}
 
-			$marker = $result instanceof \SimpleXMLElement ? trim((string) ($result->NextMarker ?? '')) : '';
+			foreach (self::inventoryRows($result, 'LoadBalancers', 'member') as $lb) {
+				$arn  = trim((string) ($lb->LoadBalancerArn ?? ''));
+				$name = trim((string) ($lb->LoadBalancerName ?? ''));
+
+				if (preg_match('/:loadbalancer\/((?:app|net|gwy)\/[A-Za-z0-9-]{1,64}\/[0-9a-f]{16})$/', $arn, $m) !== 1) {
+					throw new DriverError(ErrorClass::Malformed, 'invalid ELB load balancer ARN');
+				}
+
+				$dimId       = $m[1];
+				$resources[] = new CloudResource(self::TYPE_ELB, $region . '/' . $dimId, $name !== '' ? $name : $dimId, $region);
+			}
+
+			$marker = self::inventoryToken($result, 'NextMarker');
 
 			if ($marker === '') {
 				return [$resources, $requests];
