@@ -20,6 +20,7 @@
 use Somethingwithproof\Cloud\Account;
 use Somethingwithproof\Cloud\AzureAuth;
 use Somethingwithproof\Cloud\AzureDriver;
+use Somethingwithproof\Cloud\DriverError;
 use Somethingwithproof\Cloud\ErrorClass;
 use Somethingwithproof\Cloud\FixedClock;
 use Somethingwithproof\Cloud\GuardedTransport;
@@ -162,7 +163,7 @@ it('discovers VMs via Resource Graph with eventual-consistency deduplication and
 	$vm2     = '/subscriptions/' . CLOUD_AZ_SUB . '/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/vm-2';
 	$pages   = 0;
 
-	[$driver] = cloud_az_driver($account, static function (HttpRequest $req) use ($vm1, $vm2, &$pages): HttpResponse {
+	[$driver, $http] = cloud_az_driver($account, static function (HttpRequest $req) use ($vm1, $vm2, &$pages): HttpResponse {
 		if (str_contains($req->url, 'login.microsoftonline.com')) {
 			return new HttpResponse(200, [], (string) json_encode(['access_token' => 'arm-token', 'expires_in' => 3600]));
 		}
@@ -175,6 +176,8 @@ it('discovers VMs via Resource Graph with eventual-consistency deduplication and
 					['id' => $vm1, 'name' => 'vm-1', 'location' => 'eastus'],
 				],
 				'$skipToken' => 'page-2-token',
+				'count'      => 1,
+				'totalRecords' => 2,
 			]));
 		}
 
@@ -183,16 +186,83 @@ it('discovers VMs via Resource Graph with eventual-consistency deduplication and
 			'data' => [
 				['id' => strtoupper($vm1), 'name' => 'vm-1', 'location' => 'eastus'],
 				['id' => $vm2, 'name' => 'vm-2', 'location' => 'eastus'],
+				['id' => $vm2 . '-west', 'name' => 'vm-west', 'location' => 'westus'],
 			],
+			'resultTruncated' => 'false',
+			'count'           => 3,
+			'totalRecords'    => 3,
 		]));
 	});
 
 	$inventory = $driver->discover($account, cloud_az_cred());
 
 	expect($inventory->requests)->toBe(2)
+		->and(json_decode($http->sent[2]->body, true)['options']['$skipToken'])->toBe('page-2-token')
 		->and($inventory->resources)->toHaveCount(2)
 		->and($inventory->resources[0]->providerId)->toBe('eastus|' . $vm1)
 		->and($inventory->resources[1]->providerId)->toBe('eastus|' . $vm2);
+});
+
+it('rejects incomplete Resource Graph pages before earlier rows can replace the inventory', function (
+	array $lastPage,
+	ErrorClass $expected
+) {
+	$account = cloud_az_account();
+	[$driver, $http] = cloud_az_driver($account, static function (HttpRequest $req) use ($lastPage): HttpResponse {
+		if (str_contains($req->url, 'login.microsoftonline.com')) {
+			return new HttpResponse(200, [], '{"access_token":"arm-token","expires_in":3600}');
+		}
+
+		$body = json_decode($req->body, true);
+		$page = isset($body['options']['$skipToken']) ? $lastPage : [
+			'data' => [[
+				'id'       => '/subscriptions/' . CLOUD_AZ_SUB . '/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/vm1',
+				'location' => 'eastus',
+			]],
+			'$skipToken' => 'next',
+		];
+
+		return new HttpResponse(200, [], (string) json_encode($page));
+	});
+
+	expect(fn () => $driver->discover($account, cloud_az_cred()))->toThrow(function (DriverError $error) use ($expected) {
+		expect($error->errorClass)->toBe($expected);
+	});
+	expect($http->sent)->toHaveCount(3);
+})->with([
+	'truncated without continuation' => [['data' => [], 'resultTruncated' => 'true'], ErrorClass::Transient],
+	'boolean truncation flag'         => [['data' => [], 'resultTruncated' => true], ErrorClass::Transient],
+	'missing data'                    => [['count' => 1], ErrorClass::Malformed],
+	'empty object instead of list'    => [['data' => (object) []], ErrorClass::Malformed],
+	'mismatched page count'           => [['data' => [], 'count' => 1, 'totalRecords' => 1], ErrorClass::Malformed],
+	'invalid continuation'            => [['data' => [], '$skipToken' => 123], ErrorClass::Malformed],
+	'invalid truncation flag'         => [['data' => [], 'resultTruncated' => 'unknown'], ErrorClass::Malformed],
+	'invalid VM list'                 => [['data' => ['rows' => []]], ErrorClass::Malformed],
+	'non-object VM'                   => [['data' => [null]], ErrorClass::Malformed],
+	'invalid VM row'                  => [['data' => [['location' => 'eastus']]], ErrorClass::Malformed],
+	'missing VM location'             => [['data' => [[
+		'id' => '/subscriptions/' . CLOUD_AZ_SUB . '/resourceGroups/rg1/providers/Microsoft.Compute/virtualMachines/vm2',
+	]]], ErrorClass::Malformed],
+]);
+
+it('accepts an empty complete Resource Graph inventory', function () {
+	$account = cloud_az_account();
+	[$driver] = cloud_az_driver($account, static fn (HttpRequest $req): HttpResponse =>
+		str_contains($req->url, 'login.microsoftonline.com')
+			? new HttpResponse(200, [], '{"access_token":"arm-token","expires_in":3600}')
+			: new HttpResponse(200, [], '{"data":[],"count":0,"totalRecords":0,"resultTruncated":false}'));
+
+	expect($driver->discover($account, cloud_az_cred())->resources)->toBe([]);
+});
+
+it('rejects a single Resource Graph page with fewer rows than its reported total', function () {
+	$account = cloud_az_account();
+	[$driver] = cloud_az_driver($account, static fn (HttpRequest $req): HttpResponse =>
+		str_contains($req->url, 'login.microsoftonline.com')
+			? new HttpResponse(200, [], '{"access_token":"arm-token","expires_in":3600}')
+			: new HttpResponse(200, [], '{"data":[],"count":0,"totalRecords":2}'));
+
+	expect(fn () => $driver->discover($account, cloud_az_cred()))->toThrow(DriverError::class);
 });
 
 it('batches Azure Monitor metrics:getBatch up to 50 resources, handles 429/529 throttling, and supports IMDS', function () {
