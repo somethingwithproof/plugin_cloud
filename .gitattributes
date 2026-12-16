@@ -13,3 +13,4 @@ phpstan.neon export-ignore
 phpunit.xml export-ignore
 phpunit-integration.xml export-ignore
 tests export-ignore
+/locales/build_gettext.sh export-ignore
