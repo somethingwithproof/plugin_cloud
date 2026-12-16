@@ -390,6 +390,10 @@ msgstr ""
 msgid "Never"
 msgstr ""
 
+#: lib/HealthPage.php lib/OperatorPage.php
+msgid "Unknown or stale"
+msgstr ""
+
 #: lib/HealthPage.php
 #, php-format
 msgid "retry in %d s"
@@ -453,10 +457,6 @@ msgstr ""
 
 #: lib/OperatorPage.php
 msgid "Observed (UTC)"
-msgstr ""
-
-#: lib/OperatorPage.php
-msgid "Unknown or stale"
 msgstr ""
 
 #: lib/OperatorPage.php

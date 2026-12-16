@@ -125,7 +125,7 @@ final class HealthPage {
 	public function row(Account $account): array {
 		$health = $this->health->find($account->id);
 
-		$collection = $account->enabled() ? $this->collectionLabel($health) : __('Disabled', 'cloud');
+		$collection = $account->enabled() ? $this->collectionLabel($health, $account->collectInterval) : __('Disabled', 'cloud');
 		$counts     = $this->resources->counts($account->id);
 		$freshness  = [];
 
@@ -160,14 +160,24 @@ final class HealthPage {
 	/**
 	 * Format collection state, error class, and active Retry-After wait.
 	 *
-	 * @param AccountHealth $health account health snapshot
+	 * @param AccountHealth $health          account health snapshot
+	 * @param int           $collectInterval polling interval in seconds
 	 * @return string formatted collection status text
 	 */
-	private function collectionLabel(AccountHealth $health): string {
-		$label = $health->error === null
-			? $health->collection->value
-			: $health->collection->value . ' (' . $health->error->value . ')';
-		$wait  = $health->retryAt - $this->clock->now();
+	private function collectionLabel(AccountHealth $health, int $collectInterval): string {
+		$now   = $this->clock->now();
+		$label = $health->collection->value;
+
+		if ($health->isStale($now, $collectInterval)
+			&& in_array($health->collection, [CollectionState::Ok, CollectionState::Never], true)) {
+			$label = __('Unknown or stale', 'cloud');
+		}
+
+		if ($health->error !== null) {
+			$label .= ' (' . $health->error->value . ')';
+		}
+
+		$wait = $health->retryAt - $now;
 
 		// The provider asked for a pause; the collector skips the account until then.
 		return $wait > 0 ? $label . ', ' . __('retry in %d s', $wait, 'cloud') : $label;

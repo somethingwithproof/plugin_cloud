@@ -259,7 +259,7 @@ final class DoctorChecks {
 				$throttled[] = $account->name;
 			} elseif ($h->collection === CollectionState::Failed) {
 				$failed[] = $account->name;
-			} elseif ($h->runStarted > 0 && ($now - $h->runStarted) > ($account->collectInterval * 3)) {
+			} elseif ($h->isStale($now, $account->collectInterval)) {
 				$stale[] = $account->name;
 			}
 		}
