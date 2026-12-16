@@ -466,6 +466,35 @@ switch ($action) {
 		include($config['base_path'] . '/plugins/cloud/tests/bin/discover.php');
 
 		break;
+	case 'collector_dispatch':
+		// Run core's capability check without starting a background collector.
+		function cloud_test_record_poller_dispatch(ArrayObject $calls): void {
+			global $config;
+
+			$calls[] = array($config['poller_id'], $config['connection']);
+		}
+
+		$calls      = new ArrayObject();
+		$poller     = $config['poller_id'];
+		$connection = $config['connection'];
+
+		try {
+			foreach (array(1 => array('online'), 2 => array('online', 'offline', 'recovery')) as $id => $modes) {
+				$config['poller_id'] = $id;
+
+				foreach ($modes as $mode) {
+					$config['connection'] = $mode;
+					api_plugin_run_plugin_hook('poller_bottom', 'cloud', 'cloud_test_record_poller_dispatch', $calls);
+				}
+			}
+		} finally {
+			$config['poller_id']  = $poller;
+			$config['connection'] = $connection;
+		}
+
+		$result = $calls->getArrayCopy();
+
+		break;
 	case 'collector_flow':
 		include($config['base_path'] . '/plugins/cloud/tests/bin/collector-flow.php');
 

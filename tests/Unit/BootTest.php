@@ -28,8 +28,7 @@ it('reads its metadata from INFO', function () {
 
 	expect($info['name'])->toBe('cloud')
 		->and($info['compat'])->toBe('1.2.31')
-		->and($info['capabilities'])->toContain('remote_collect:1')
-		->and($info['capabilities'])->not->toContain('remote_poller');
+		->and($info['capabilities'])->toContain('remote_collect:1', 'remote_poller:1');
 });
 
 it('boots and loads plugin classes on a supported runtime', function () {
