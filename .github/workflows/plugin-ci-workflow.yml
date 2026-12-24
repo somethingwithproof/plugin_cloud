@@ -161,6 +161,11 @@ jobs:
         mariadb -e "GRANT ALL PRIVILEGES ON cacti.* TO 'cactiuser'@'127.0.0.1';"
         mariadb -e "GRANT SELECT ON mysql.time_zone_name TO 'cactiuser'@'127.0.0.1';"
         mariadb -e "FLUSH PRIVILEGES;"
+        if [ '${{ matrix.database }}' = mysql ]; then
+          # With binary logging on, MySQL lets only administrators add the
+          # triggers the integration tests use.
+          mariadb -e "SET GLOBAL log_bin_trust_function_creators = 1"
+        fi
         mariadb cacti < cacti/cacti.sql
         # A forced poll also starts automation for the bundled sample network.
         mariadb cacti -e 'DELETE FROM automation_networks'
