@@ -285,11 +285,12 @@ it('deletes an account and its data in one transaction, then audits it', functio
 
 it('reruns the whole delete when InnoDB ends the transaction partway', function () {
 	// The third statement's transaction is gone, as after a deadlock.
-	[$deleted, $log] = cloud_delete_with([1, 1, 0, 0]);
+	[$deleted, $log] = cloud_delete_with([1, 1, 0]);
 
 	expect($deleted)->toBeTrue()
 		->and(array_slice($log, 0, 4))->toBe(['BEGIN', 'plugin_cloud_secret', 'plugin_cloud_series', 'plugin_cloud_lease'])
 		->and(array_slice($log, 4))->toBe([
+			'ROLLBACK',
 			'BEGIN',
 			'plugin_cloud_secret',
 			'plugin_cloud_series',

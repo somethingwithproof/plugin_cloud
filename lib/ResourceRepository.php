@@ -75,8 +75,8 @@ final class ResourceRepository {
 		} catch (\PDOException) {
 			return false;
 		} finally {
-			if ($started && !$committed && $this->inTransaction()) {
-				db_rollback_transaction($this->connection);
+			if ($started && !$committed) {
+				TransactionStateRepository::rollback($this->connection);
 			}
 		}
 	}
