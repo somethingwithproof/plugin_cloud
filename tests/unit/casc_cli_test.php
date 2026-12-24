@@ -105,7 +105,14 @@ it('exports YAML and XML deterministically with vault references and zero raw se
 		->and($xml)->toContain('<credential_ref>vault:account:aws-prod</credential_ref>')
 		->and($xml)->toContain('<cloud_config schema_version="1">');
 
+	// A stored account of a provider that is not released is exported, but
+	// not accepted as a new one.
+	expect($casc->validate($yaml, 'yaml')['errors'])->toHaveCount(1);
+
 	// Both exported formats validate cleanly round-trip.
+	array_shift($GLOBALS['__cloud_db_rows']['FROM plugin_cloud_account ORDER BY name']);
+	$yaml = $casc->export('yaml');
+	$xml  = $casc->export('xml');
 	expect($casc->validate($yaml, 'yaml')['valid'])->toBeTrue()
 		->and($casc->validate($xml, 'xml')['valid'])->toBeTrue();
 
@@ -186,16 +193,16 @@ accounts:
     request_share: 50
     enabled: true
     scope: {}
-  - name: gcp-new
-    provider: gcp
+  - name: do-new
+    provider: digitalocean
     poller_id: 2
-    credential_source: instance
+    credential_source: vault
+    credential_ref: vault:account:do-new
     collect_interval: 300
     discover_interval: 3600
     request_share: 50
     enabled: true
-    scope:
-      project: my-cacti-prod-1
+    scope: {}
 YAML;
 
 	[$casc, $cli] = cloud_casc_fixture();

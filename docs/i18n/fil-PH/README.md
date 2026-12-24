@@ -1,4 +1,4 @@
-<!-- Source: README.md; SHA256: ac2074a40238686915802803c5efe773f33677f934281e0605e6e87a71a9d27d -->
+<!-- Source: README.md; SHA256: ed646f3c0e0eb4781abcff4ed72beb8523a0f4aa3e173c320455b7a44095f03d -->
 
 <!-- translations:start -->
 [English](../../../README.md) | [简体中文](../zh-CN/README.md) | [हिन्दी](../hi-IN/README.md) | [Español (España)](../es-ES/README.md) | [Español (Latinoamérica)](../es-419/README.md) | [العربية (السعودية)](../ar-SA/README.md) | [Afrikaans](../af-ZA/README.md) | [አማርኛ](../am-ET/README.md) | [العربية (مصر)](../ar-EG/README.md) | [العربية (المغرب)](../ar-MA/README.md) | [বাংলা](../bn-BD/README.md) | [Bosanski](../bs-BA/README.md) | [Deutsch](../de-DE/README.md) | [فارسی](../fa-IR/README.md) | [Filipino](README.md) | [Français](../fr-FR/README.md) | [Français (Maroc)](../fr-MA/README.md) | [Français (Sénégal)](../fr-SN/README.md) | [Hausa](../ha-NG/README.md) | [עברית](../he-IL/README.md) | [Hrvatski](../hr-HR/README.md) | [Bahasa Indonesia](../id-ID/README.md) | [Igbo](../ig-NG/README.md) | [Italiano](../it-IT/README.md) | [日本語](../ja-JP/README.md) | [한국어](../ko-KR/README.md) | [Malagasy](../mg-MG/README.md) | [मराठी](../mr-IN/README.md) | [Bahasa Melayu](../ms-MY/README.md) | [Nederlands](../nl-NL/README.md) | [Polski](../pl-PL/README.md) | [Português (Brasil)](../pt-BR/README.md) | [Русский](../ru-RU/README.md) | [Kinyarwanda](../rw-RW/README.md) | [Soomaali](../so-SO/README.md) | [Српски](../sr-RS/README.md) | [Svenska](../sv-SE/README.md) | [Kiswahili](../sw-KE/README.md) | [தமிழ்](../ta-IN/README.md) | [తెలుగు](../te-IN/README.md) | [ไทย](../th-TH/README.md) | [Türkçe](../tr-TR/README.md) | [Українська](../uk-UA/README.md) | [اردو](../ur-PK/README.md) | [Tiếng Việt](../vi-VN/README.md) | [isiXhosa](../xh-ZA/README.md) | [Yorùbá](../yo-NG/README.md) | [繁體中文](../zh-TW/README.md) | [isiZulu](../zu-ZA/README.md)
@@ -12,7 +12,7 @@ Isang plugin para sa Cacti 1.2 na nagdadala ng mga resource at sukatan mula sa m
 
 ## Mga sinusuportahang provider
 
-Naka-rehistro ang bawat provider driver sa `Drivers::production()`, iniaalok ng `Provider::released()`, at tumatakbo sa pure PHP gamit ang `ext-openssl` at mga stream socket nang walang anumang SDK o Composer runtime dependency.
+Sa DigitalOcean lamang gumagana ang bersyong ito. Nasa source code ang mga driver para sa AWS, Google Cloud, at Azure, ngunit nananatiling naka-off hanggang pumasa ang bawat isa sa pagsusuri sa seguridad.
 
 | Provider | Mga field ng saklaw | Mga pinagmulan ng kredensyal | Pagpapatotoo | Mga natuklasang resource | Pagkolekta ng sukatan |
 |---|---|---|---|---|---|

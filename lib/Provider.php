@@ -33,10 +33,13 @@ enum Provider: string {
 	case Azure        = 'azure';
 
 	/**
+	 * Providers whose security review is complete (docs/PLAN.md, "Security
+	 * review"). The others have a driver in the source that is never used.
+	 *
 	 * @return list<self>
 	 */
 	public static function released(): array {
-		return [self::DigitalOcean, self::Aws, self::GoogleCloud, self::Azure];
+		return [self::DigitalOcean];
 	}
 
 	/**

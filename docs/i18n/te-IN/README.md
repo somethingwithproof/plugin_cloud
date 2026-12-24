@@ -1,4 +1,4 @@
-<!-- Source: README.md; SHA256: ac2074a40238686915802803c5efe773f33677f934281e0605e6e87a71a9d27d -->
+<!-- Source: README.md; SHA256: ed646f3c0e0eb4781abcff4ed72beb8523a0f4aa3e173c320455b7a44095f03d -->
 
 <!-- translations:start -->
 [English](../../../README.md) | [简体中文](../zh-CN/README.md) | [हिन्दी](../hi-IN/README.md) | [Español (España)](../es-ES/README.md) | [Español (Latinoamérica)](../es-419/README.md) | [العربية (السعودية)](../ar-SA/README.md) | [Afrikaans](../af-ZA/README.md) | [አማርኛ](../am-ET/README.md) | [العربية (مصر)](../ar-EG/README.md) | [العربية (المغرب)](../ar-MA/README.md) | [বাংলা](../bn-BD/README.md) | [Bosanski](../bs-BA/README.md) | [Deutsch](../de-DE/README.md) | [فارسی](../fa-IR/README.md) | [Filipino](../fil-PH/README.md) | [Français](../fr-FR/README.md) | [Français (Maroc)](../fr-MA/README.md) | [Français (Sénégal)](../fr-SN/README.md) | [Hausa](../ha-NG/README.md) | [עברית](../he-IL/README.md) | [Hrvatski](../hr-HR/README.md) | [Bahasa Indonesia](../id-ID/README.md) | [Igbo](../ig-NG/README.md) | [Italiano](../it-IT/README.md) | [日本語](../ja-JP/README.md) | [한국어](../ko-KR/README.md) | [Malagasy](../mg-MG/README.md) | [मराठी](../mr-IN/README.md) | [Bahasa Melayu](../ms-MY/README.md) | [Nederlands](../nl-NL/README.md) | [Polski](../pl-PL/README.md) | [Português (Brasil)](../pt-BR/README.md) | [Русский](../ru-RU/README.md) | [Kinyarwanda](../rw-RW/README.md) | [Soomaali](../so-SO/README.md) | [Српски](../sr-RS/README.md) | [Svenska](../sv-SE/README.md) | [Kiswahili](../sw-KE/README.md) | [தமிழ்](../ta-IN/README.md) | [తెలుగు](README.md) | [ไทย](../th-TH/README.md) | [Türkçe](../tr-TR/README.md) | [Українська](../uk-UA/README.md) | [اردو](../ur-PK/README.md) | [Tiếng Việt](../vi-VN/README.md) | [isiXhosa](../xh-ZA/README.md) | [Yorùbá](../yo-NG/README.md) | [繁體中文](../zh-TW/README.md) | [isiZulu](../zu-ZA/README.md)
@@ -12,7 +12,7 @@
 
 ## మద్దతు ఉన్న ప్రొవైడర్లు
 
-ప్రతి ప్రొవైడర్ డ్రైవర్ `Drivers::production()` లో నమోదు చేయబడుతుంది, `Provider::released()` ద్వారా అందించబడుతుంది మరియు ఎటువంటి SDK లేదా Composer రన్‌టైమ్ డిపెండెన్సీలు లేకుండా `ext-openssl` మరియు స్ట్రీమ్ సాకెట్‌లను ఉపయోగించి పూర్తి PHP లో నడుస్తుంది.
+ఈ వెర్షన్ DigitalOceanతో మాత్రమే పనిచేస్తుంది. AWS, Google Cloud, Azure డ్రైవర్లు సోర్స్ కోడ్‌లో ఉన్నాయి, కానీ ప్రతి ఒక్కటి భద్రతా సమీక్షలో ఉత్తీర్ణమయ్యే వరకు ఆఫ్‌లోనే ఉంటాయి.
 
 | ప్రొవైడర్ | స్కోప్ ఫీల్డ్‌లు | క్రెడెన్షియల్ మూలాలు | ప్రమాణీకరణ | కనుగొనబడిన వనరులు | మెట్రిక్ సేకరణ |
 |---|---|---|---|---|---|

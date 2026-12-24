@@ -51,22 +51,17 @@ final class Drivers {
 				? new RefusingTransport()
 				: new SocketTransport($policy)
 		);
-		$drivers->register(
-			Provider::DigitalOcean,
-			static fn (HttpTransport $http): ProviderDriver => new DigitalOceanDriver($http, new SystemClock())
-		);
-		$drivers->register(
-			Provider::Aws,
-			static fn (HttpTransport $http): ProviderDriver => new AwsDriver($http, new SystemClock())
-		);
-		$drivers->register(
-			Provider::GoogleCloud,
-			static fn (HttpTransport $http): ProviderDriver => new GcpDriver($http, new SystemClock())
-		);
-		$drivers->register(
-			Provider::Azure,
-			static fn (HttpTransport $http): ProviderDriver => new AzureDriver($http, new SystemClock())
-		);
+
+		// Only released providers get a driver, so a stored account of another
+		// one reports a configuration status and nothing contacts its provider.
+		foreach (Provider::released() as $provider) {
+			$drivers->register($provider, static fn (HttpTransport $http): ProviderDriver => match ($provider) {
+				Provider::DigitalOcean => new DigitalOceanDriver($http, new SystemClock()),
+				Provider::Aws          => new AwsDriver($http, new SystemClock()),
+				Provider::GoogleCloud  => new GcpDriver($http, new SystemClock()),
+				Provider::Azure        => new AzureDriver($http, new SystemClock()),
+			});
+		}
 
 		return $drivers;
 	}
