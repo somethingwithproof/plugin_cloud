@@ -131,7 +131,7 @@ switch ($cloud_action) {
 			} catch (\Somethingwithproof\Cloud\CredentialError $cloud_error) {
 				raise_message(
 					'cloud_credential',
-					__('The account was saved, but the credential was not stored: %s', $cloud_error->getMessage(), 'cloud'),
+					__('The account was saved, but the credential was not stored: %s', html_escape($cloud_error->getMessage()), 'cloud'),
 					MESSAGE_LEVEL_ERROR
 				);
 			}
@@ -210,7 +210,7 @@ switch ($cloud_action) {
 			raise_message(
 				'cloud_device',
 				$cloud_host > 0
-					? __('The Cacti device for %s is ready.', $cloud_account->name, 'cloud')
+					? __('The Cacti device for %s is ready.', html_escape($cloud_account->name), 'cloud')
 					: __('The Cacti device was not created; see the Cacti log.', 'cloud'),
 				$cloud_host > 0 ? MESSAGE_LEVEL_INFO : MESSAGE_LEVEL_ERROR
 			);

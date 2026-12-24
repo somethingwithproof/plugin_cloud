@@ -204,6 +204,19 @@ foreach (array('cloud_accounts.php', 'cloud_accounts.php?action=edit&id=' . $pro
 	);
 }
 
+// Cacti prints a message as HTML, so the name must be escaped there too.
+list(, $list) = perm_http($base . 'cloud_accounts.php', $jar);
+list(, $body) = perm_http(
+	$base . 'cloud_accounts.php',
+	$jar,
+	array('__csrf_magic' => perm_token($list), 'action' => 'create_device', 'id' => $probe)
+);
+$message = preg_match('/The Cacti device for .{0,200}? is ready/s', $body, $match) === 1 ? stripslashes($match[0]) : '';
+perm_expect(
+	strpos($message, '&lt;b id=') !== false && strpos($message, '<b') === false,
+	'the message after creating a device escapes the account name'
+);
+
 perm_http($base . 'cloud_accounts.php?action=delete&id=' . $probe, $jar);
 perm_expect($exists(), 'a delete sent as GET has no effect');
 
