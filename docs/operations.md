@@ -4,18 +4,20 @@ This guide explains what **Management > Cloud Health** shows, what each error me
 
 ## Collection and discovery states
 
-**Collection** is the result of the last run that read metrics. **Discovery** is the result of the last run that listed resources. An error class can follow the collection state in parentheses.
+**Collection** is the result of the last run that read metrics. An error class can follow it in parentheses. **Discovery** is the result of the last attempt to list resources, with the age of the last successful one. It has no error class: the reason for a failed discovery is only in the Cacti log. Until a discovery succeeds, the column shows **Never**, even if attempts failed.
 
 | State | Meaning | What to do |
 |---|---|---|
-| `never` | No run has been recorded. | Check that the account is enabled and that its poller runs. |
+| `never` | No run has been recorded. Collection shows **Unknown or stale** for it. | Check that the account is enabled and that its poller runs. |
 | `ok` | Every series that was due was read, or the inventory was stored. | Nothing. |
-| `partial` | Some series were read and others were not, or the inventory could not be stored completely. | Read the error class and the Cacti log. |
-| `failed` | Nothing was read, or discovery failed. | Read the error class. |
+| `partial` | Not every series returned a value, or the inventory could not be stored completely. | With an error class, read that class. Without one, the provider had no data for a resource, for example because it is off or was deleted. |
+| `failed` | Nothing was read because of an error, or discovery failed. | For Collection, read the error class. For Discovery, read the Cacti log. |
 | `budget` | The account's request budget was used up before every series was read. | Raise the budget, collect less often, or enable fewer metrics. |
 | `not_due` | Reserved. The collector does not record it. | Nothing. |
-| Unknown or stale | The last run is missing, is older than three collection intervals, or started in the future. | Check the poller's schedule and clock. |
+| Unknown or stale | No run is recorded, or the last run ended `ok` but is older than three collection intervals or started in the future. | Check the poller's schedule and clock. |
 | Disabled | The account is disabled. | Enable it to collect again. |
+
+A run that ended `failed`, `partial`, or `budget` keeps that state however old it is, so also check **Last Run** to see whether the poller still runs.
 
 **retry in N s** means that the provider asked for a pause. The collector skips the account until the pause ends.
 
@@ -29,7 +31,7 @@ Provider error text is never shown or stored. Each failure is reduced to one of 
 | `permission` | The provider answered 403: the credential lacks a permission. | Add the missing read permission. |
 | `throttled` | The provider answered 429, or the account's share of the rate limit is used up. | Wait. If it returns, collect less often. |
 | `transient` | The name did not resolve, the connection was refused or timed out, or the provider answered with a 5xx status. | Check DNS and outbound HTTPS from the poller that collects the account, then the provider's status page. |
-| `malformed` | The response was not what the provider documents, or was too large. | If it persists, report it with the Cacti log line. |
+| `malformed` | The response was not what the provider documents, was too large, or had an unexpected status such as 404 for a resource deleted since the last discovery. | Wait for the next discovery. If it persists, report it with the Cacti log line. |
 | `config` | The certificate could not be verified, the provider redirected the request, the credential or vault key could not be read, or the provider is not offered. | Read **Cloud Warnings** and the Cacti log. |
 
 A failed certificate check is `config`, not `transient`, because retrying does not fix it. Look for a TLS-inspecting proxy or an outdated CA store on the poller.
@@ -66,19 +68,19 @@ These checks run on the server that shows the page. A remote poller reads its ow
 
 ## What happens when something fails
 
-Each case has an automated test. No case was tried against a live provider account.
+Each case has an automated test. No case was tried against a live provider account. An error during metric reads is recorded as `failed` when nothing was read and as `partial` when something was.
 
 | Failure | Recorded state | Effect | Test |
 |---|---|---|---|
-| DNS failure | `failed (transient)` | Cached values age to a gap. The next run retries. | `tests/transport/socket_transport_test.php`, `tests/unit/digital_ocean_driver_test.php` |
-| TLS failure | `failed (config)` | Nothing is sent to the server. | `tests/transport/socket_transport_test.php` |
-| Provider outage | `failed (transient)` | Same as DNS failure. | `tests/unit/digital_ocean_driver_test.php` |
-| Throttling | `failed (throttled)` or `partial (throttled)`, with a retry time | The run stops. The account waits. | `tests/unit/digital_ocean_driver_test.php`, `tests/unit/collector_test.php` |
-| Expired or revoked credential | `failed (auth)` | The run stops after the first refusal. | `tests/unit/digital_ocean_driver_test.php` |
-| Missing scope | `failed (permission)` or `partial (permission)` | The run stops at the refusal. | `tests/unit/digital_ocean_driver_test.php` |
-| Malformed or oversized response | `failed (malformed)` | The response is discarded. | `tests/transport/socket_transport_test.php`, `tests/unit/digital_ocean_driver_test.php` |
-| Clock skew | Data `clock_skew`, or Collection **Unknown or stale** | Future values are not graphed. | `tests/unit/freshness_test.php`, `tests/unit/collector_test.php` |
-| Interrupted collector | The last recorded state | No partial result is kept. The next run continues. | `tests/integration/lifecycle_test.php` |
+| DNS failure | `transient` | Cached values age to a gap. The next run retries. | `tests/transport/socket_transport_test.php`, `tests/unit/digital_ocean_driver_test.php` |
+| TLS failure | `config` | The connection ends before a request is sent. | `tests/transport/socket_transport_test.php` |
+| Provider outage | `transient` | Same as DNS failure. | `tests/unit/digital_ocean_driver_test.php` |
+| Throttling | `throttled`, with a retry time if the provider gave one | The run stops. The account waits. | `tests/unit/digital_ocean_driver_test.php`, `tests/unit/collector_test.php` |
+| Expired or revoked credential | `auth` | Metric reads stop at the first refusal. A discovery that is due is refused once as well. | `tests/unit/digital_ocean_driver_test.php` |
+| Missing scope | `permission` | Metric reads stop at the refusal. If only discovery is refused, Discovery shows `failed` and metrics continue. | `tests/unit/digital_ocean_driver_test.php` |
+| Malformed or oversized response | `malformed` | The response is discarded. | `tests/transport/socket_transport_test.php`, `tests/unit/digital_ocean_driver_test.php` |
+| Clock skew | Data `clock_skew`, or Collection **Unknown or stale** | Future values are not graphed. | `tests/unit/freshness_test.php`, `tests/unit/ecosystem_hooks_test.php` |
+| Interrupted collector | The last recorded state | Values are stored one at a time, so those already read stay. The next run continues. | `tests/integration/lifecycle_test.php` |
 | Second collector on a poller | The first run's state | The second exits at once. | `tests/integration/lifecycle_test.php` |
-| Missing vault key | `failed (config)` and a warning | No request is sent. | `tests/unit/collector_test.php`, `tests/unit/health_warnings_test.php` |
+| Missing vault key | `config` and a warning | No request is sent. | `tests/unit/collector_test.php`, `tests/unit/health_warnings_test.php` |
 | Interrupted upgrade | None | The next page load or poll finishes it. | `tests/integration/lifecycle_test.php` |
