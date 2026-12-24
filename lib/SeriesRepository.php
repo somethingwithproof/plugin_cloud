@@ -193,10 +193,10 @@ final class SeriesRepository {
 	 * InnoDB can end the transaction under any statement.
 	 *
 	 * @phpstan-impure
-	 * @return bool true when @@in_transaction equals 1
+	 * @return bool true while the transaction is open
 	 */
 	private function inTransaction(): bool {
-		return (int) db_fetch_cell_prepared('SELECT @@in_transaction', [], '', true, $this->connection) === 1;
+		return TransactionStateRepository::active($this->connection);
 	}
 
 	/**

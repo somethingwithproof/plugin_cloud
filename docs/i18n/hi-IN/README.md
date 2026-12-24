@@ -1,4 +1,4 @@
-<!-- Source: README.md; SHA256: ed646f3c0e0eb4781abcff4ed72beb8523a0f4aa3e173c320455b7a44095f03d -->
+<!-- Source: README.md; SHA256: ba1909d0373064c26db070f84496f42bf76a379aaf0cc08a0154bde7c2e84a82 -->
 
 <!-- translations:start -->
 [English](../../../README.md) | [简体中文](../zh-CN/README.md) | [हिन्दी](README.md) | [Español (España)](../es-ES/README.md) | [Español (Latinoamérica)](../es-419/README.md) | [العربية (السعودية)](../ar-SA/README.md) | [Afrikaans](../af-ZA/README.md) | [አማርኛ](../am-ET/README.md) | [العربية (مصر)](../ar-EG/README.md) | [العربية (المغرب)](../ar-MA/README.md) | [বাংলা](../bn-BD/README.md) | [Bosanski](../bs-BA/README.md) | [Deutsch](../de-DE/README.md) | [فارسی](../fa-IR/README.md) | [Filipino](../fil-PH/README.md) | [Français](../fr-FR/README.md) | [Français (Maroc)](../fr-MA/README.md) | [Français (Sénégal)](../fr-SN/README.md) | [Hausa](../ha-NG/README.md) | [עברית](../he-IL/README.md) | [Hrvatski](../hr-HR/README.md) | [Bahasa Indonesia](../id-ID/README.md) | [Igbo](../ig-NG/README.md) | [Italiano](../it-IT/README.md) | [日本語](../ja-JP/README.md) | [한국어](../ko-KR/README.md) | [Malagasy](../mg-MG/README.md) | [मराठी](../mr-IN/README.md) | [Bahasa Melayu](../ms-MY/README.md) | [Nederlands](../nl-NL/README.md) | [Polski](../pl-PL/README.md) | [Português (Brasil)](../pt-BR/README.md) | [Русский](../ru-RU/README.md) | [Kinyarwanda](../rw-RW/README.md) | [Soomaali](../so-SO/README.md) | [Српски](../sr-RS/README.md) | [Svenska](../sv-SE/README.md) | [Kiswahili](../sw-KE/README.md) | [தமிழ்](../ta-IN/README.md) | [తెలుగు](../te-IN/README.md) | [ไทย](../th-TH/README.md) | [Türkçe](../tr-TR/README.md) | [Українська](../uk-UA/README.md) | [اردو](../ur-PK/README.md) | [Tiếng Việt](../vi-VN/README.md) | [isiXhosa](../xh-ZA/README.md) | [Yorùbá](../yo-NG/README.md) | [繁體中文](../zh-TW/README.md) | [isiZulu](../zu-ZA/README.md)
@@ -134,6 +134,7 @@ Cacti डिवाइस अनुमतियाँ प्रत्येक �
 | घटक | लक्ष्य |
 |---|---|
 | Cacti | 1.2.31 या बाद का संस्करण, कोई कोर पैच नहीं |
+| डेटाबेस | MariaDB। MySQL के लिए 1.2.31 से नया Cacti संस्करण आवश्यक है |
 | PHP | 8.2 या बाद का संस्करण; प्रवेश बिंदु 8.0 पर पार्स करने योग्य रहते हैं ताकि असमर्थित रनटाइम को टूटे हुए Cacti UI के बजाय स्पष्ट अस्वीकृति मिले |
 | PHP एक्सटेंशन | `ext-openssl` (Cacti 1.2.31 द्वारा आवश्यक); कोई `ext-curl` नहीं और कोई Composer रनटाइम निर्भरता नहीं |
 | Thold, Maint | किसी बदलाव की आवश्यकता नहीं |
