@@ -226,21 +226,28 @@ it('wires drivers to a transport that refuses operations off their list', functi
 	expect(fn () => $driver->discover($account, new Secret('x')))->toThrow(TransportError::class, 'operation_refused');
 });
 
-it('lists only read operations for every registered driver', function () {
-	// The production registry; each provider phase adds its driver here.
+it('lists only read operations for every driver, released or not', function (string $class, Provider $provider) {
+	$driver = new $class(new \Somethingwithproof\Cloud\RefusingTransport(), new FixedClock(1));
+	expect($driver->provider())->toBe($provider)
+		->and($driver->operations())->not->toBe([]);
+
+	foreach ($driver->operations() as $operation) {
+		expect($operation->method === 'GET' || $operation->bodyPattern !== null)->toBeTrue($operation->name);
+	}
+})->with([
+	[\Somethingwithproof\Cloud\DigitalOceanDriver::class, Provider::DigitalOcean],
+	[\Somethingwithproof\Cloud\AwsDriver::class, Provider::Aws],
+	[\Somethingwithproof\Cloud\GcpDriver::class, Provider::GoogleCloud],
+	[\Somethingwithproof\Cloud\AzureDriver::class, Provider::Azure],
+]);
+
+it('gives a stored account of an unreleased provider no driver', function () {
 	$drivers = Drivers::production();
 
 	foreach (Provider::cases() as $provider) {
-		$driver = $drivers->for(
-			Account::fromRow(['id' => 1, 'provider' => $provider->value, 'credential_source' => 'vault'])
-		);
-
-		foreach ($driver?->operations() ?? [] as $operation) {
-			expect($operation->method === 'GET' || $operation->bodyPattern !== null)->toBeTrue($operation->name);
-		}
+		$driver = $drivers->for(Account::fromRow(['id' => 1, 'provider' => $provider->value, 'credential_source' => 'vault']));
+		expect($driver !== null)->toBe(in_array($provider, Provider::released(), true), $provider->value);
 	}
-
-	expect(true)->toBeTrue();
 });
 
 it('maps every transport failure to an error class', function () {

@@ -10,7 +10,7 @@ A Cacti 1.2 plugin that brings resources and metrics from public cloud providers
 
 ## Supported providers
 
-Every provider driver is registered in `Drivers::production()`, offered by `Provider::released()`, and runs in pure PHP using `ext-openssl` and stream sockets with zero SDK or Composer runtime dependencies.
+This version works only with DigitalOcean. The drivers for AWS, Google Cloud, and Azure are in the source code but stay off until each passes a security review.
 
 | Provider | Scope fields | Credential sources | Authentication | Discovered resources | Metric collection |
 |---|---|---|---|---|---|

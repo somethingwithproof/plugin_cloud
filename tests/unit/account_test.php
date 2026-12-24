@@ -78,19 +78,14 @@ it('refuses each invalid field with a message naming it', function (array $overr
 	'text ceiling'      => [['monthly_ceiling' => 'lots'], 'monthly_ceiling', 'Monthly Ceiling'],
 ]);
 
-it('refuses providers that are not offered for new accounts, and releases all four providers', function () {
+it('refuses providers that are not offered for new accounts, and releases only providers with a completed security review', function () {
 	foreach ([0, -1] as $id) {
 		expect(
 			AccountInput::parse(cloud_account_input(['provider' => 'aws']), $id, [Provider::DigitalOcean])->errors
 		)->toHaveKey('provider');
 	}
 
-	expect(Provider::released())->toBe([
-		Provider::DigitalOcean,
-		Provider::Aws,
-		Provider::GoogleCloud,
-		Provider::Azure,
-	]);
+	expect(Provider::released())->toBe([Provider::DigitalOcean]);
 });
 
 it('accepts remote pollers when allowed and rejects pollers outside the allowlist', function () {

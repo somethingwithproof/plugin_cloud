@@ -1,4 +1,4 @@
-<!-- Source: README.md; SHA256: ac2074a40238686915802803c5efe773f33677f934281e0605e6e87a71a9d27d -->
+<!-- Source: README.md; SHA256: ed646f3c0e0eb4781abcff4ed72beb8523a0f4aa3e173c320455b7a44095f03d -->
 
 <!-- translations:start -->
 [English](../../../README.md) | [简体中文](../zh-CN/README.md) | [हिन्दी](../hi-IN/README.md) | [Español (España)](../es-ES/README.md) | [Español (Latinoamérica)](../es-419/README.md) | [العربية (السعودية)](../ar-SA/README.md) | [Afrikaans](../af-ZA/README.md) | [አማርኛ](../am-ET/README.md) | [العربية (مصر)](../ar-EG/README.md) | [العربية (المغرب)](../ar-MA/README.md) | [বাংলা](README.md) | [Bosanski](../bs-BA/README.md) | [Deutsch](../de-DE/README.md) | [فارسی](../fa-IR/README.md) | [Filipino](../fil-PH/README.md) | [Français](../fr-FR/README.md) | [Français (Maroc)](../fr-MA/README.md) | [Français (Sénégal)](../fr-SN/README.md) | [Hausa](../ha-NG/README.md) | [עברית](../he-IL/README.md) | [Hrvatski](../hr-HR/README.md) | [Bahasa Indonesia](../id-ID/README.md) | [Igbo](../ig-NG/README.md) | [Italiano](../it-IT/README.md) | [日本語](../ja-JP/README.md) | [한국어](../ko-KR/README.md) | [Malagasy](../mg-MG/README.md) | [मराठी](../mr-IN/README.md) | [Bahasa Melayu](../ms-MY/README.md) | [Nederlands](../nl-NL/README.md) | [Polski](../pl-PL/README.md) | [Português (Brasil)](../pt-BR/README.md) | [Русский](../ru-RU/README.md) | [Kinyarwanda](../rw-RW/README.md) | [Soomaali](../so-SO/README.md) | [Српски](../sr-RS/README.md) | [Svenska](../sv-SE/README.md) | [Kiswahili](../sw-KE/README.md) | [தமிழ்](../ta-IN/README.md) | [తెలుగు](../te-IN/README.md) | [ไทย](../th-TH/README.md) | [Türkçe](../tr-TR/README.md) | [Українська](../uk-UA/README.md) | [اردو](../ur-PK/README.md) | [Tiếng Việt](../vi-VN/README.md) | [isiXhosa](../xh-ZA/README.md) | [Yorùbá](../yo-NG/README.md) | [繁體中文](../zh-TW/README.md) | [isiZulu](../zu-ZA/README.md)
@@ -12,7 +12,7 @@
 
 ## সমর্থিত প্রোভাইডার
 
-প্রতিটি প্রোভাইডার ড্রাইভার `Drivers::production()`-এ নিবন্ধিত, `Provider::released()` দ্বারা প্রদত্ত এবং কোনো SDK বা Composer রানটাইম নির্ভরতা ছাড়াই `ext-openssl` ও স্ট্রিম সকেট ব্যবহার করে বিশুদ্ধ PHP-তে চলে।
+এই সংস্করণটি শুধু DigitalOcean-এর সঙ্গে কাজ করে। AWS, Google Cloud ও Azure-এর ড্রাইভার সোর্স কোডে আছে, তবে প্রতিটি নিরাপত্তা পর্যালোচনায় উত্তীর্ণ না হওয়া পর্যন্ত বন্ধ থাকে।
 
 | প্রোভাইডার | স্কোপ ফিল্ড | ক্রেডেনশিয়াল উৎস | প্রমাণীকরণ | আবিষ্কৃত রিসোর্স | মেট্রিক সংগ্রহ |
 |---|---|---|---|---|---|

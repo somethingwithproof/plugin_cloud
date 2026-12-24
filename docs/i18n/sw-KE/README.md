@@ -1,4 +1,4 @@
-<!-- Source: README.md; SHA256: ac2074a40238686915802803c5efe773f33677f934281e0605e6e87a71a9d27d -->
+<!-- Source: README.md; SHA256: ed646f3c0e0eb4781abcff4ed72beb8523a0f4aa3e173c320455b7a44095f03d -->
 
 <!-- translations:start -->
 [English](../../../README.md) | [简体中文](../zh-CN/README.md) | [हिन्दी](../hi-IN/README.md) | [Español (España)](../es-ES/README.md) | [Español (Latinoamérica)](../es-419/README.md) | [العربية (السعودية)](../ar-SA/README.md) | [Afrikaans](../af-ZA/README.md) | [አማርኛ](../am-ET/README.md) | [العربية (مصر)](../ar-EG/README.md) | [العربية (المغرب)](../ar-MA/README.md) | [বাংলা](../bn-BD/README.md) | [Bosanski](../bs-BA/README.md) | [Deutsch](../de-DE/README.md) | [فارسی](../fa-IR/README.md) | [Filipino](../fil-PH/README.md) | [Français](../fr-FR/README.md) | [Français (Maroc)](../fr-MA/README.md) | [Français (Sénégal)](../fr-SN/README.md) | [Hausa](../ha-NG/README.md) | [עברית](../he-IL/README.md) | [Hrvatski](../hr-HR/README.md) | [Bahasa Indonesia](../id-ID/README.md) | [Igbo](../ig-NG/README.md) | [Italiano](../it-IT/README.md) | [日本語](../ja-JP/README.md) | [한국어](../ko-KR/README.md) | [Malagasy](../mg-MG/README.md) | [मराठी](../mr-IN/README.md) | [Bahasa Melayu](../ms-MY/README.md) | [Nederlands](../nl-NL/README.md) | [Polski](../pl-PL/README.md) | [Português (Brasil)](../pt-BR/README.md) | [Русский](../ru-RU/README.md) | [Kinyarwanda](../rw-RW/README.md) | [Soomaali](../so-SO/README.md) | [Српски](../sr-RS/README.md) | [Svenska](../sv-SE/README.md) | [Kiswahili](README.md) | [தமிழ்](../ta-IN/README.md) | [తెలుగు](../te-IN/README.md) | [ไทย](../th-TH/README.md) | [Türkçe](../tr-TR/README.md) | [Українська](../uk-UA/README.md) | [اردو](../ur-PK/README.md) | [Tiếng Việt](../vi-VN/README.md) | [isiXhosa](../xh-ZA/README.md) | [Yorùbá](../yo-NG/README.md) | [繁體中文](../zh-TW/README.md) | [isiZulu](../zu-ZA/README.md)
@@ -12,7 +12,7 @@ Programu-jalizi ya Cacti 1.2 inayoleta rasilimali na vipimo kutoka kwa watoa hud
 
 ## Watoa huduma wanaotumika
 
-Kila kiendeshi cha mtoa huduma kimesajiliwa katika `Drivers::production()`, kinatolewa na `Provider::released()`, na kinafanya kazi kwa PHP safi kwa kutumia `ext-openssl` na soketi za mtiririko bila SDK wala vitegemezi vya wakati wa uendeshaji vya Composer.
+Toleo hili hufanya kazi na DigitalOcean pekee. Viendeshi vya AWS, Google Cloud na Azure vimo kwenye msimbo chanzo, lakini hubaki vimezimwa hadi kila kimoja kipite ukaguzi wa usalama.
 
 | Mtoa huduma | Sehemu za wigo | Vyanzo vya vitambulisho | Uthibitishaji | Rasilimali zinazogunduliwa | Ukusanyaji wa vipimo |
 |---|---|---|---|---|---|

@@ -306,6 +306,14 @@ final class CascProvider {
 			];
 		}
 
+		// An account keeps its provider, as on the account form, so an export
+		// still validates when it holds one that new accounts cannot use.
+		$stored = [];
+
+		foreach ($this->accounts->all() as $account) {
+			$stored[self::nameKey($account->name)] = $account->provider;
+		}
+
 		foreach ($items as $idx => $item) {
 			$label = 'accounts[' . $idx . ']';
 
@@ -371,7 +379,14 @@ final class CascProvider {
 				$input['scope_' . (string) $sKey] = is_scalar($sVal) ? (string) $sVal : '';
 			}
 
-			$result = AccountInput::parse($input, 0, Provider::released(), $pollers);
+			$offered = Provider::released();
+			$own     = $stored[self::nameKey($name)] ?? null;
+
+			if ($own !== null) {
+				$offered[] = $own;
+			}
+
+			$result = AccountInput::parse($input, 0, $offered, $pollers);
 
 			if ($result->errors !== [] || $result->account === null) {
 				foreach ($result->errors as $field => $msg) {
