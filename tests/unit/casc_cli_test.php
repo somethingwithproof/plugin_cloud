@@ -105,14 +105,8 @@ it('exports YAML and XML deterministically with vault references and zero raw se
 		->and($xml)->toContain('<credential_ref>vault:account:aws-prod</credential_ref>')
 		->and($xml)->toContain('<cloud_config schema_version="1">');
 
-	// A stored account of a provider that is not released is exported, but
-	// not accepted as a new one.
-	expect($casc->validate($yaml, 'yaml')['errors'])->toHaveCount(1);
-
-	// Both exported formats validate cleanly round-trip.
-	array_shift($GLOBALS['__cloud_db_rows']['FROM plugin_cloud_account ORDER BY name']);
-	$yaml = $casc->export('yaml');
-	$xml  = $casc->export('xml');
+	// Both exported formats validate cleanly round-trip, and change nothing.
+	expect($casc->plan($yaml, 'yaml')['actions'])->toBe([]);
 	expect($casc->validate($yaml, 'yaml')['valid'])->toBeTrue()
 		->and($casc->validate($xml, 'xml')['valid'])->toBeTrue();
 
@@ -231,6 +225,25 @@ YAML;
 	expect($applied['exitCode'])->toBe(0)
 		->and($applied['stdout'])->toContain('APPLIED plan ' . $plan1['plan_hash'])
 		->and($applied['stdout'])->toContain('created=1, updated=1, deleted=0');
+});
+
+it('accepts a provider that is not released only for the stored account that has it', function () {
+	$row = [
+		'id' => 2, 'provider' => 'aws', 'name' => 'aws-prod', 'poller_id' => 1,
+		'scope' => json_encode(['account_id' => '123456789012', 'regions' => 'us-east-1']), 'credential_source' => 'vault',
+		'collect_interval' => 300, 'discover_interval' => 3600, 'request_share' => 50, 'monthly_ceiling' => null, 'admin_state' => 'enabled',
+	];
+	$GLOBALS['__cloud_db_rows']['FROM plugin_cloud_account ORDER BY name'] = [$row];
+
+	[$casc] = cloud_casc_fixture();
+	$yaml   = $casc->export('yaml');
+
+	expect($casc->validate($yaml, 'yaml')['valid'])->toBeTrue()
+		->and($casc->validate(str_replace('aws-prod', 'aws-new', $yaml), 'yaml')['valid'])->toBeFalse();
+
+	// The same name as another provider's account does not open it either.
+	$GLOBALS['__cloud_db_rows']['FROM plugin_cloud_account ORDER BY name'] = [['provider' => 'digitalocean', 'scope' => '{}'] + $row];
+	expect($casc->validate($yaml, 'yaml')['valid'])->toBeFalse();
 });
 
 it('renders read-only CLI health in text and json formats', function () {
