@@ -279,6 +279,36 @@ it('maps 401, 403, 429, and 5xx, and stops at a credential, scope, or rate failu
 	'unexpected status'        => [404, ErrorClass::Malformed, 3],
 ]);
 
+it('reports a transport failure by class on collect, discover, and verify', function (
+	string $kind,
+	ErrorClass $class,
+	VerifyStatus $status
+) {
+	$fail     = static fn (): HttpResponse => throw new TransportError($kind, 'local detail');
+	$secret   = new Secret(CLOUD_DO_TOKEN);
+	[$driver] = cloud_do_driver($fail);
+	$result   = $driver->collect(cloud_do_account(), $secret, [cloud_do_metric('do_cpu_pct')]);
+
+	expect($result->error)->toBe($class)
+		->and($result->observations)->toBe([]);
+
+	try {
+		$driver->discover(cloud_do_account(), $secret);
+		$error = null;
+	} catch (DriverError $e) {
+		$error = $e;
+	}
+
+	// The kind only: the detail can hold text from the network.
+	expect($error?->errorClass)->toBe($class)
+		->and($error?->getMessage())->not->toContain('local detail')
+		->and($driver->verify(cloud_do_account(), $secret))->toBe($status);
+})->with([
+	'name does not resolve'  => ['open_failed', ErrorClass::Transient, VerifyStatus::Unreachable],
+	'untrusted certificate'  => ['tls_verify', ErrorClass::Config, VerifyStatus::Config],
+	'response over the size' => ['too_large', ErrorClass::Malformed, VerifyStatus::Malformed],
+]);
+
 it('treats a body that is not JSON as malformed', function () {
 	[$driver] = cloud_do_driver(static fn (): HttpResponse => new HttpResponse(200, [], '<html>maintenance</html>'));
 

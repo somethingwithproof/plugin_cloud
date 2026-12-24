@@ -385,6 +385,23 @@ it('handles skipped leases, budget exhaustion, retry-after pauses, missing drive
 		static fn (array $e): bool => str_contains($e['sql'], 'INSERT INTO plugin_cloud_health')
 	));
 	expect($healthInsert[0]['params'][10])->toBe(CollectionState::Failed->value);
+
+	// Case 7: a credential is stored, but the vault key file is gone.
+	$vault = cloud_temp_vault_secret(1, 'stored-token');
+	unlink($vault['keyFile']);
+	$GLOBALS['__cloud_db_rows']['FROM plugin_cloud_secret WHERE account_id = ?'] = [$vault['row']];
+	$GLOBALS['__cloud_db_exec']       = [];
+	$GLOBALS['__cloud_log']           = [];
+	expect($collectorWithDriver->run(1, 60))->toBe(['accounts' => 1, 'skipped' => 0, 'stopped_early' => false]);
+	$healthInsert = array_values(array_filter(
+		$GLOBALS['__cloud_db_exec'],
+		static fn (array $e): bool => str_contains($e['sql'], 'INSERT INTO plugin_cloud_health')
+	));
+	expect($healthInsert)->toHaveCount(1)
+		->and($healthInsert[0]['params'][4])->toBe(CollectionState::Failed->value)
+		->and($healthInsert[0]['params'][5])->toBe(ErrorClass::Config->value)
+		->and(implode(' ', array_column($GLOBALS['__cloud_log'], 'message')))->toContain('credential unavailable')
+		->and(implode(' ', array_column($GLOBALS['__cloud_log'], 'message')))->not->toContain('no credential is stored');
 });
 
 it('starts the retry delay when the provider throttles the account', function (bool $duringDiscovery, bool $rollback) {

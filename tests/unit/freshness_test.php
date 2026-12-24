@@ -121,3 +121,24 @@ it('keeps the account freshness window for metrics outside the Compute Engine ti
 		->and($fresh->state(new Observation(1, $metric, 0.0, $now - 121, $now), 'ok', 60))->toBe('delayed')
 		->and($fresh->state(new Observation(1, $metric, 0.0, $now - 241, $now), 'ok', 60))->toBe('stale');
 })->with(['gce_mem_used_pct', 'csql_cpu_pct', 'glb_req_ps', 'azvm_cpu_pct', 'do_mem_free']);
+
+it('has a row in the operations guide for every state and error class', function () {
+	$guide = (string) file_get_contents(__DIR__ . '/../../docs/operations.md');
+	$cases = [
+		...\Somethingwithproof\Cloud\CollectionState::cases(),
+		...\Somethingwithproof\Cloud\ErrorClass::cases(),
+		...\Somethingwithproof\Cloud\Freshness::cases(),
+	];
+
+	foreach ($cases as $case) {
+		expect($guide)->toContain('| `' . $case->value . '` |');
+	}
+
+	// Every test file the guide names exists.
+	preg_match_all('#`(tests/[a-z_/]+\.php)`#', $guide, $m);
+	expect($m[1])->not->toBe([]);
+
+	foreach (array_unique($m[1]) as $file) {
+		expect(is_file(__DIR__ . '/../../' . $file))->toBeTrue($file);
+	}
+});

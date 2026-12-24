@@ -24,6 +24,7 @@
  * CA file and an extra port), never through a setting.
  */
 
+use Somethingwithproof\Cloud\ErrorClass;
 use Somethingwithproof\Cloud\GuardedTransport;
 use Somethingwithproof\Cloud\HttpRequest;
 use Somethingwithproof\Cloud\Operation;
@@ -162,6 +163,28 @@ it('refuses untrusted certificates, wrong names, and redirects', function () {
 		->and(
 			cloud_kind(fn () => cloud_transport($good)->send(new HttpRequest('GET', "https://127.0.0.1:$good/redirect")))
 		)->toBe('redirect_refused');
+});
+
+it('reports a name that does not resolve and a refused connection as transient', function () {
+	// .invalid never resolves (RFC 6761), so this needs no network.
+	$dns = new SocketTransport(new OutboundPolicy(['cloud.invalid'], [443]), 5.0, 6.0);
+
+	try {
+		$dns->send(new HttpRequest('GET', 'https://cloud.invalid/v2/droplets'));
+		$error = null;
+	} catch (TransportError $e) {
+		$error = $e;
+	}
+
+	expect($error?->getMessage())->toContain('getaddrinfo')
+		->and($error?->kind)->toBe('open_failed')
+		->and($error?->errorClass())->toBe(ErrorClass::Transient);
+
+	$closed = cloud_free_port();
+
+	expect(cloud_kind(fn () => cloud_transport($closed)->send(new HttpRequest('GET', "https://127.0.0.1:$closed/ok"))))
+		->toBe('connect_refused')
+		->and((new TransportError('connect_refused'))->errorClass())->toBe(ErrorClass::Transient);
 });
 
 it('refuses malformed framing', function (string $path, string $kind) {
