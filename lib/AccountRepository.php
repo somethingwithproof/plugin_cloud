@@ -239,21 +239,21 @@ final class AccountRepository {
 		];
 
 		for ($attempt = 0; $attempt < self::DELETE_ATTEMPTS; $attempt++) {
-			if (!db_begin_transaction($this->connection)) {
+			if (!TransactionStateRepository::begin($this->connection)) {
 				return false;
 			}
 
 			$intact = true;
 
 			foreach ($statements as [$sql, $params]) {
-				if (!db_execute_prepared($sql, $params, true, $this->connection) || !$this->inTransaction()) {
+				if (!TransactionStateRepository::write($sql, $params, $this->connection) || !$this->inTransaction()) {
 					$intact = false;
 
 					break;
 				}
 			}
 
-			if ($intact && db_commit_transaction($this->connection)) {
+			if ($intact && TransactionStateRepository::commit($this->connection)) {
 				$this->audit($id, $userId, 'delete', []);
 
 				return true;
@@ -323,7 +323,7 @@ final class AccountRepository {
 	 * @return bool true while the transaction is open
 	 */
 	private function inTransaction(): bool {
-		return TransactionStateRepository::active($this->connection);
+		return TransactionStateRepository::held($this->connection);
 	}
 
 	/**

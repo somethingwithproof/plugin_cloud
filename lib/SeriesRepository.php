@@ -112,7 +112,7 @@ final class SeriesRepository {
 			}
 		}
 
-		if (!db_begin_transaction($this->connection)) {
+		if (!TransactionStateRepository::begin($this->connection)) {
 			return false;
 		}
 
@@ -173,7 +173,7 @@ final class SeriesRepository {
 			}
 		}
 
-		return $this->inTransaction() && db_commit_transaction($this->connection) === true;
+		return TransactionStateRepository::commit($this->connection) || $this->abandon($accountId);
 	}
 
 	/**
@@ -196,7 +196,7 @@ final class SeriesRepository {
 	 * @return bool true while the transaction is open
 	 */
 	private function inTransaction(): bool {
-		return TransactionStateRepository::active($this->connection);
+		return TransactionStateRepository::held($this->connection);
 	}
 
 	/**
