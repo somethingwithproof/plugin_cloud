@@ -55,7 +55,7 @@ final class ResourceRepository {
 		$committed = false;
 
 		try {
-			$started = db_begin_transaction($this->connection);
+			$started = TransactionStateRepository::begin($this->connection);
 			if (!$started || !$leases->holdsForUpdate($accountId, $holder)) {
 				return false;
 			}
@@ -66,24 +66,21 @@ final class ResourceRepository {
 				return false;
 			}
 
-			// Cacti 1.2.31 checks the default connection when committing.
-			$committed = $this->connection === false
-				? db_commit_transaction(false) === true
-				: $this->connection->commit();
+			$committed = TransactionStateRepository::commit($this->connection);
 
 			return $committed;
 		} catch (\PDOException) {
 			return false;
 		} finally {
-			if ($started && !$committed && $this->inTransaction()) {
-				db_rollback_transaction($this->connection);
+			if ($started && !$committed) {
+				TransactionStateRepository::rollback($this->connection);
 			}
 		}
 	}
 
 	/** @phpstan-impure */
 	private function inTransaction(): bool {
-		return (int) db_fetch_cell_prepared('SELECT @@in_transaction', [], '', false, $this->connection) === 1;
+		return TransactionStateRepository::held($this->connection);
 	}
 
 	/**

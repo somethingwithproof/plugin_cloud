@@ -132,6 +132,7 @@ These steps install the development code for evaluation. They require Cacti 1.2.
 | Component | Target |
 |---|---|
 | Cacti | 1.2.31 or later, no core patches |
+| Database | MariaDB. MySQL needs a Cacti release newer than 1.2.31 |
 | PHP | 8.2 or later; entry points stay parseable on 8.0 so an unsupported runtime gets a refusal instead of a broken Cacti UI |
 | PHP extensions | `ext-openssl` (required by Cacti 1.2.31); no `ext-curl` and no Composer runtime dependencies |
 | Thold, Maint | No changes required |

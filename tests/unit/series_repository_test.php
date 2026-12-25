@@ -98,10 +98,20 @@ it('runs no statement once the transaction has ended', function () {
 	cloud_series_world([['local_data_id' => 6, 'metric' => 'do_load_1', 'resource_id' => 11]]);
 	// Open after the lease check, the read and before the delete; InnoDB
 	// ends it during the delete, so the insert must not run on its own.
-	$GLOBALS['__cloud_in_tx'] = [1, 1, 1, 0, 0];
+	$GLOBALS['__cloud_in_tx'] = [1, 1, 1, 0];
 
 	expect(cloud_series_sync())->toBeFalse()
-		->and(cloud_series_writes())->toBe(['BEGIN', 'DELETE']);
+		->and(cloud_series_writes())->toBe(['BEGIN', 'DELETE', 'ROLLBACK']);
+
+	$GLOBALS['__cloud_in_tx'] = [];
+});
+
+it('rolls back when the transaction has ended by the commit', function () {
+	cloud_series_world([['local_data_id' => 6, 'metric' => 'do_load_1', 'resource_id' => 11]]);
+	$GLOBALS['__cloud_in_tx'] = [1, 1, 1, 1, 0];
+
+	expect(cloud_series_sync())->toBeFalse()
+		->and(cloud_series_writes())->toBe(['BEGIN', 'DELETE', 'INSERT', 'ROLLBACK']);
 
 	$GLOBALS['__cloud_in_tx'] = [];
 });

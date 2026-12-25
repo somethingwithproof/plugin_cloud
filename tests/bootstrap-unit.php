@@ -98,6 +98,17 @@ function cloud_test_rows(string $sql, array $params = []): mixed {
 
 if (!function_exists('db_execute_prepared')) {
 	function db_execute_prepared($sql, $params = [], $log = true, $db_conn = false, $log_function = null) {
+		$GLOBALS['__cloud_db_log'] = $log;
+
+		// The savepoint that marks a transaction is not one of its statements.
+		if ($sql === 'SAVEPOINT plugin_cloud_tx') {
+			return true;
+		}
+
+		if ($sql === 'RELEASE SAVEPOINT plugin_cloud_tx') {
+			return $GLOBALS['__cloud_in_tx'] === [] || (bool) array_shift($GLOBALS['__cloud_in_tx']);
+		}
+
 		$GLOBALS['__cloud_db_exec'][] = ['sql' => $sql, 'params' => $params, 'log' => $log];
 
 		foreach ($GLOBALS['__cloud_db_fail'] as $needle) {
@@ -125,9 +136,21 @@ if (!function_exists('db_fetch_row_prepared')) {
 }
 
 // Transactions are recorded as BEGIN, COMMIT, and ROLLBACK statements.
-// @@in_transaction answers from $GLOBALS['__cloud_in_tx'] in order, then 1,
+// The transaction's savepoint answers from $GLOBALS['__cloud_in_tx'] in order, then 1,
 // so a test can play InnoDB ending a transaction on a deadlock.
 $GLOBALS['__cloud_in_tx'] = [];
+
+if (!function_exists('db_check_reconnect')) {
+	function db_check_reconnect($db_conn = false, $log = true) {
+		return true;
+	}
+}
+
+if (!function_exists('db_error')) {
+	function db_error() {
+		return 'DB Exec Failed!, Error 1213: Deadlock found';
+	}
+}
 
 if (!function_exists('db_begin_transaction')) {
 	function db_begin_transaction($db_conn = false) {
@@ -158,10 +181,6 @@ if (!function_exists('db_fetch_cell_prepared')) {
 		$db_conn = false,
 		$log_function = null
 	) {
-		if (str_contains($sql, '@@in_transaction')) {
-			return $GLOBALS['__cloud_in_tx'] === [] ? 1 : array_shift($GLOBALS['__cloud_in_tx']);
-		}
-
 		$rows = cloud_test_rows($sql);
 
 		return is_array($rows) && isset($rows[0]) ? reset($rows[0]) : 0;

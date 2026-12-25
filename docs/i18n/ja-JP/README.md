@@ -1,4 +1,4 @@
-<!-- Source: README.md; SHA256: ed646f3c0e0eb4781abcff4ed72beb8523a0f4aa3e173c320455b7a44095f03d -->
+<!-- Source: README.md; SHA256: ba1909d0373064c26db070f84496f42bf76a379aaf0cc08a0154bde7c2e84a82 -->
 
 <!-- translations:start -->
 [English](../../../README.md) | [简体中文](../zh-CN/README.md) | [हिन्दी](../hi-IN/README.md) | [Español (España)](../es-ES/README.md) | [Español (Latinoamérica)](../es-419/README.md) | [العربية (السعودية)](../ar-SA/README.md) | [Afrikaans](../af-ZA/README.md) | [አማርኛ](../am-ET/README.md) | [العربية (مصر)](../ar-EG/README.md) | [العربية (المغرب)](../ar-MA/README.md) | [বাংলা](../bn-BD/README.md) | [Bosanski](../bs-BA/README.md) | [Deutsch](../de-DE/README.md) | [فارسی](../fa-IR/README.md) | [Filipino](../fil-PH/README.md) | [Français](../fr-FR/README.md) | [Français (Maroc)](../fr-MA/README.md) | [Français (Sénégal)](../fr-SN/README.md) | [Hausa](../ha-NG/README.md) | [עברית](../he-IL/README.md) | [Hrvatski](../hr-HR/README.md) | [Bahasa Indonesia](../id-ID/README.md) | [Igbo](../ig-NG/README.md) | [Italiano](../it-IT/README.md) | [日本語](README.md) | [한국어](../ko-KR/README.md) | [Malagasy](../mg-MG/README.md) | [मराठी](../mr-IN/README.md) | [Bahasa Melayu](../ms-MY/README.md) | [Nederlands](../nl-NL/README.md) | [Polski](../pl-PL/README.md) | [Português (Brasil)](../pt-BR/README.md) | [Русский](../ru-RU/README.md) | [Kinyarwanda](../rw-RW/README.md) | [Soomaali](../so-SO/README.md) | [Српски](../sr-RS/README.md) | [Svenska](../sv-SE/README.md) | [Kiswahili](../sw-KE/README.md) | [தமிழ்](../ta-IN/README.md) | [తెలుగు](../te-IN/README.md) | [ไทย](../th-TH/README.md) | [Türkçe](../tr-TR/README.md) | [Українська](../uk-UA/README.md) | [اردو](../ur-PK/README.md) | [Tiếng Việt](../vi-VN/README.md) | [isiXhosa](../xh-ZA/README.md) | [Yorùbá](../yo-NG/README.md) | [繁體中文](../zh-TW/README.md) | [isiZulu](../zu-ZA/README.md)
@@ -134,6 +134,7 @@ Cacti のデバイス権限により、各ユーザーが利用できる行と�
 | コンポーネント | ターゲット |
 |---|---|
 | Cacti | 1.2.31 以降、コアパッチ不要 |
+| データベース | MariaDB。MySQL には 1.2.31 より新しい Cacti リリースが必要 |
 | PHP | 8.2 以降。非対応ランタイムでも Cacti UI を壊さず拒否を返せるよう、エントリーポイントは 8.0 で構文解析可能を維持 |
 | PHP 拡張機能 | `ext-openssl` (Cacti 1.2.31 で必須)。`ext-curl` 不要、Composer ランタイム依存関係なし |
 | Thold、Maint | 変更不要 |
