@@ -77,7 +77,7 @@ Each case has an automated test. No case was tried against a live provider accou
 | Provider outage | `transient` | Same as DNS failure. | `tests/unit/digital_ocean_driver_test.php` |
 | Throttling | `throttled`, with a retry time if the provider gave one | The run stops. The account waits. | `tests/unit/digital_ocean_driver_test.php`, `tests/unit/collector_test.php` |
 | Expired or revoked credential | `auth` | Metric reads stop at the first refusal. A discovery that is due is refused once as well. | `tests/unit/digital_ocean_driver_test.php` |
-| Missing scope | `permission` | Metric reads stop at the refusal. If only discovery is refused, Discovery shows `failed` and metrics continue. | `tests/unit/digital_ocean_driver_test.php` |
+| Missing scope | `permission` | Metric reads stop at the refusal. If only discovery is refused, Discovery shows `failed` and metrics continue. | `tests/unit/digital_ocean_driver_test.php`, `tests/unit/collector_test.php` |
 | Malformed or oversized response | `malformed` | The response is discarded. | `tests/transport/socket_transport_test.php`, `tests/unit/digital_ocean_driver_test.php` |
 | Clock skew | Data `clock_skew`, or Collection **Unknown or stale** | Future values are not graphed. | `tests/unit/freshness_test.php`, `tests/unit/ecosystem_hooks_test.php` |
 | Interrupted collector | The last recorded state | Values are stored one at a time, so those already read stay. The next run continues. | `tests/integration/lifecycle_test.php` |
