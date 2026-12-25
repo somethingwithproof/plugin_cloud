@@ -165,7 +165,7 @@ function cloud_temp_vault_secret(int $accountId, string $plaintext): array {
 	];
 }
 
-it('runs full discovery and collection for a leased account and records ok health', function () {
+it('runs discovery and collection for a leased account, and collects even when discovery is refused', function (bool $refused) {
 	$clock = new FixedClock(1731542400);
 	$vault = cloud_temp_vault_secret(1, 'dop_v1_secret_token');
 
@@ -198,7 +198,9 @@ it('runs full discovery and collection for a leased account and records ok healt
 		];
 
 		$drivers = new Drivers(static fn (OutboundPolicy $p): HttpTransport => new RefusingTransport());
-		$drivers->register(Provider::DigitalOcean, static fn (HttpTransport $http): ProviderDriver => cloud_fake_driver());
+		$drivers->register(Provider::DigitalOcean, static fn (HttpTransport $http): ProviderDriver => cloud_fake_driver(
+			onDiscover: $refused ? static fn () => throw new DriverError(ErrorClass::Permission, 'denied') : null
+		));
 
 		$collector = new Collector(
 			new AccountRepository(false, $clock),
@@ -221,15 +223,22 @@ it('runs full discovery and collection for a leased account and records ok healt
 			->and(Collector::dueAfter(60))->toBe(54);
 
 		$sqls = array_column($GLOBALS['__cloud_db_exec'], 'sql');
-		expect(implode("\n", $sqls))->toContain('INSERT INTO plugin_cloud_resource')
-			->and(implode("\n", $sqls))->toContain('UPDATE plugin_cloud_resource r')
+		$all  = implode("\n", $sqls);
+		expect(str_contains($all, 'INSERT INTO plugin_cloud_resource'))->toBe(!$refused)
+			->and(str_contains($all, 'UPDATE plugin_cloud_resource r'))->toBe(!$refused)
 			->and(implode("\n", $sqls))->toContain('INSERT INTO plugin_cloud_observation')
 			->and(implode("\n", $sqls))->toContain('INSERT INTO plugin_cloud_health')
 			->and(implode("\n", $sqls))->toContain('UPDATE plugin_cloud_lease SET expires_at = 0');
+
+		$health  = array_values(array_filter($GLOBALS['__cloud_db_exec'], static fn (array $call): bool => str_contains($call['sql'], 'INSERT INTO plugin_cloud_health')));
+		$columns = explode(',', (string) preg_replace('/^.*?plugin_cloud_health\s*\(([^)]*)\).*$/s', '$1', $health[0]['sql']));
+		$row     = array_combine(array_map('trim', $columns), array_slice($health[0]['params'], 0, count($columns)));
+		expect($row['discovery'])->toBe($refused ? 'failed' : 'ok')
+			->and($row['collection'])->toBe('ok');
 	} finally {
 		@unlink($vault['keyFile']);
 	}
-});
+})->with(['discovery allowed' => false, 'discovery refused' => true]);
 
 it('rejects incomplete inventory syncs without committing a partial lifecycle', function (string $failure) {
 	$clock = new FixedClock(1731542400);
