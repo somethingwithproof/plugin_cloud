@@ -1,4 +1,4 @@
-<!-- Source: README.md; SHA256: ba1909d0373064c26db070f84496f42bf76a379aaf0cc08a0154bde7c2e84a82 -->
+<!-- Source: README.md; SHA256: 70125cf2421d77303a462dd63dfa7e6f8ed9e24588b6d0cd3cc93b728cdbca94 -->
 
 <!-- translations:start -->
 [English](../../../README.md) | [简体中文](../zh-CN/README.md) | [हिन्दी](../hi-IN/README.md) | [Español (España)](../es-ES/README.md) | [Español (Latinoamérica)](../es-419/README.md) | [العربية (السعودية)](../ar-SA/README.md) | [Afrikaans](../af-ZA/README.md) | [አማርኛ](../am-ET/README.md) | [العربية (مصر)](../ar-EG/README.md) | [العربية (المغرب)](../ar-MA/README.md) | [বাংলা](../bn-BD/README.md) | [Bosanski](../bs-BA/README.md) | [Deutsch](../de-DE/README.md) | [فارسی](../fa-IR/README.md) | [Filipino](../fil-PH/README.md) | [Français](../fr-FR/README.md) | [Français (Maroc)](../fr-MA/README.md) | [Français (Sénégal)](../fr-SN/README.md) | [Hausa](../ha-NG/README.md) | [עברית](../he-IL/README.md) | [Hrvatski](../hr-HR/README.md) | [Bahasa Indonesia](../id-ID/README.md) | [Igbo](../ig-NG/README.md) | [Italiano](../it-IT/README.md) | [日本語](../ja-JP/README.md) | [한국어](README.md) | [Malagasy](../mg-MG/README.md) | [मराठी](../mr-IN/README.md) | [Bahasa Melayu](../ms-MY/README.md) | [Nederlands](../nl-NL/README.md) | [Polski](../pl-PL/README.md) | [Português (Brasil)](../pt-BR/README.md) | [Русский](../ru-RU/README.md) | [Kinyarwanda](../rw-RW/README.md) | [Soomaali](../so-SO/README.md) | [Српски](../sr-RS/README.md) | [Svenska](../sv-SE/README.md) | [Kiswahili](../sw-KE/README.md) | [தமிழ்](../ta-IN/README.md) | [తెలుగు](../te-IN/README.md) | [ไทย](../th-TH/README.md) | [Türkçe](../tr-TR/README.md) | [Українська](../uk-UA/README.md) | [اردو](../ur-PK/README.md) | [Tiếng Việt](../vi-VN/README.md) | [isiXhosa](../xh-ZA/README.md) | [Yorùbá](../yo-NG/README.md) | [繁體中文](../zh-TW/README.md) | [isiZulu](../zu-ZA/README.md)
@@ -45,11 +45,11 @@
   - `cloud-list-resources` (선택적 `account_id`, `type`, `lifecycle`)
   - `cloud-get-health` (선택적 `account_id`)
 - **Doctor 점검 (`doctor_register_checks`).** 비밀 값이나 키 자료를 노출하지 않는 다섯 가지 진단 점검을 등록합니다:
-  - `cloud_schema`: 스키마 버전 최신 여부
-  - `cloud_vault_key`: 볼트 키 파일 가독성, 권한 및 크기
-  - `cloud_drivers`: 출시된 모든 공급자에 대한 프로덕션 드라이버 등록
-  - `cloud_accounts_health`: 실패, 스로틀링 또는 오래된 활성 계정
-  - `cloud_poller_intervals`: 활성 계정의 수집 간격과 Cacti 폴러 간격의 정렬 여부
+  - `cloud.schema`: 스키마 버전 최신 여부
+  - `cloud.vault_key`: 볼트 키 파일 가독성, 권한 및 크기
+  - `cloud.drivers`: 출시된 모든 공급자에 대한 프로덕션 드라이버 등록
+  - `cloud.accounts_health`: 실패, 스로틀링 또는 오래된 활성 계정
+  - `cloud.poller_intervals`: 활성 계정의 수집 간격과 Cacti 폴러 간격의 정렬 여부
 
 ## CLI
 
