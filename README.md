@@ -43,11 +43,11 @@ This version works only with DigitalOcean. The drivers for AWS, Google Cloud, an
   - `cloud-list-resources` (optional `account_id`, `type`, `lifecycle`)
   - `cloud-get-health` (optional `account_id`)
 - **Doctor checks (`doctor_register_checks`).** Registers five diagnostic checks that expose no secret values or key material:
-  - `cloud_schema`: schema version currency
-  - `cloud_vault_key`: vault key file readability, permissions, and size
-  - `cloud_drivers`: production driver registration for all released providers
-  - `cloud_accounts_health`: failed, throttled, or stale enabled accounts
-  - `cloud_poller_intervals`: alignment of enabled account collection intervals with Cacti's poller interval
+  - `cloud.schema`: schema version currency
+  - `cloud.vault_key`: vault key file readability, permissions, and size
+  - `cloud.drivers`: production driver registration for all released providers
+  - `cloud.accounts_health`: failed, throttled, or stale enabled accounts
+  - `cloud.poller_intervals`: alignment of enabled account collection intervals with Cacti's poller interval
 
 ## CLI
 

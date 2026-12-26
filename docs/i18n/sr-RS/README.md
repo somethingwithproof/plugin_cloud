@@ -1,4 +1,4 @@
-<!-- Source: README.md; SHA256: ba1909d0373064c26db070f84496f42bf76a379aaf0cc08a0154bde7c2e84a82 -->
+<!-- Source: README.md; SHA256: 70125cf2421d77303a462dd63dfa7e6f8ed9e24588b6d0cd3cc93b728cdbca94 -->
 
 <!-- translations:start -->
 [English](../../../README.md) | [简体中文](../zh-CN/README.md) | [हिन्दी](../hi-IN/README.md) | [Español (España)](../es-ES/README.md) | [Español (Latinoamérica)](../es-419/README.md) | [العربية (السعودية)](../ar-SA/README.md) | [Afrikaans](../af-ZA/README.md) | [አማርኛ](../am-ET/README.md) | [العربية (مصر)](../ar-EG/README.md) | [العربية (المغرب)](../ar-MA/README.md) | [বাংলা](../bn-BD/README.md) | [Bosanski](../bs-BA/README.md) | [Deutsch](../de-DE/README.md) | [فارسی](../fa-IR/README.md) | [Filipino](../fil-PH/README.md) | [Français](../fr-FR/README.md) | [Français (Maroc)](../fr-MA/README.md) | [Français (Sénégal)](../fr-SN/README.md) | [Hausa](../ha-NG/README.md) | [עברית](../he-IL/README.md) | [Hrvatski](../hr-HR/README.md) | [Bahasa Indonesia](../id-ID/README.md) | [Igbo](../ig-NG/README.md) | [Italiano](../it-IT/README.md) | [日本語](../ja-JP/README.md) | [한국어](../ko-KR/README.md) | [Malagasy](../mg-MG/README.md) | [मराठी](../mr-IN/README.md) | [Bahasa Melayu](../ms-MY/README.md) | [Nederlands](../nl-NL/README.md) | [Polski](../pl-PL/README.md) | [Português (Brasil)](../pt-BR/README.md) | [Русский](../ru-RU/README.md) | [Kinyarwanda](../rw-RW/README.md) | [Soomaali](../so-SO/README.md) | [Српски](README.md) | [Svenska](../sv-SE/README.md) | [Kiswahili](../sw-KE/README.md) | [தமிழ்](../ta-IN/README.md) | [తెలుగు](../te-IN/README.md) | [ไทย](../th-TH/README.md) | [Türkçe](../tr-TR/README.md) | [Українська](../uk-UA/README.md) | [اردو](../ur-PK/README.md) | [Tiếng Việt](../vi-VN/README.md) | [isiXhosa](../xh-ZA/README.md) | [Yorùbá](../yo-NG/README.md) | [繁體中文](../zh-TW/README.md) | [isiZulu](../zu-ZA/README.md)
@@ -45,11 +45,11 @@
   - `cloud-list-resources` (опционо `account_id`, `type`, `lifecycle`)
   - `cloud-get-health` (опционо `account_id`)
 - **Doctor провере (`doctor_register_checks`).** Региструје пет дијагностичких провера које не излажу тајне вредности или материјал кључева:
-  - `cloud_schema`: ажурност верзије шеме
-  - `cloud_vault_key`: читљивост, дозволе и величина датотеке кључа трезора
-  - `cloud_drivers`: регистрација продукцијских драјвера за све објављене провајдере
-  - `cloud_accounts_health`: неуспели, ограничени или застарели омогућени налози
-  - `cloud_poller_intervals`: усклађеност интервала прикупљања омогућених налога са интервалом Cacti полер-а
+  - `cloud.schema`: ажурност верзије шеме
+  - `cloud.vault_key`: читљивост, дозволе и величина датотеке кључа трезора
+  - `cloud.drivers`: регистрација продукцијских драјвера за све објављене провајдере
+  - `cloud.accounts_health`: неуспели, ограничени или застарели омогућени налози
+  - `cloud.poller_intervals`: усклађеност интервала прикупљања омогућених налога са интервалом Cacti полер-а
 
 ## CLI
 
